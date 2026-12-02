@@ -136,71 +136,14 @@ export default function App() {
       </header>
 
       <main className="container">
-        {cslStyles.length > 0 && (
-          <div
-            style={{
-              background: "#fff",
-              border: "1px solid #e5dfd3",
-              borderRadius: "12px",
-              padding: "14px 18px",
-              marginBottom: "16px",
-              display: "flex",
-              flexDirection: "column",
-              gap: "8px",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: "12px",
-              }}
-            >
-              <label style={{ fontWeight: 600, fontSize: "14px", color: "#1c2b26" }}>
-                Mendeley CSL Citation Override ({cslStyles.length} styles loaded):
-              </label>
-              <select
-                value={selectedCsl}
-                onChange={(e) => setSelectedCsl(e.target.value)}
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: "8px",
-                  border: "1px solid #cfc6b4",
-                  minWidth: "320px",
-                  fontSize: "13px",
-                }}
-              >
-                <option value="">Use Journal Default Citation Style</option>
-                {cslStyles.map((s) => (
-                  <option key={s.id} value={s.filename}>
-                    {s.title} ({s.citation_format})
-                  </option>
-                ))}
-              </select>
-            </div>
-            {cslExample && (
-              <div
-                style={{
-                  fontSize: "12px",
-                  color: "#4a5550",
-                  background: "#f8f6f1",
-                  padding: "8px 12px",
-                  borderRadius: "6px",
-                  fontFamily: "Georgia, serif",
-                }}
-              >
-                <strong>CSL Format Preview:</strong> {cslExample}
-              </div>
-            )}
-          </div>
-        )}
-
         <UploadDropzone
           presets={presets}
           selectedPreset={selectedPreset}
           onPresetChange={setSelectedPreset}
+          cslStyles={cslStyles}
+          selectedCsl={selectedCsl}
+          onCslChange={setSelectedCsl}
+          cslExample={cslExample}
           onUpload={handleUpload}
           loading={loading}
           revisionTarget={revisionTarget}

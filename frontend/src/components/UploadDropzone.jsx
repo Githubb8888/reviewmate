@@ -11,6 +11,10 @@ export default function UploadDropzone({
   presets,
   selectedPreset,
   onPresetChange,
+  cslStyles = [],
+  selectedCsl = "",
+  onCslChange,
+  cslExample = "",
   onUpload,
   loading,
   revisionTarget,
@@ -22,6 +26,7 @@ export default function UploadDropzone({
   const inputRef = useRef(null);
 
   const currentPresetObj = presets.find((p) => p.id === selectedPreset) || presets[0];
+  const currentCslObj = cslStyles.find((s) => s.filename === selectedCsl);
 
   useEffect(() => {
     if (!loading) {
@@ -47,7 +52,7 @@ export default function UploadDropzone({
 
   return (
     <div className="card card-accent-top">
-      <div className="controls-row" style={{ justifyContent: "space-between" }}>
+      <div className="controls-row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: "16px" }}>
         <div>
           <h2 style={{ fontSize: "20px", marginBottom: "2px", color: "var(--forest)" }}>
             Manuscript Preflight Inspection
@@ -57,22 +62,45 @@ export default function UploadDropzone({
           </p>
         </div>
 
-        <div className="controls-row" style={{ marginBottom: 0 }}>
-          <label style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--forest)" }}>
-            Journal Standard:
-          </label>
-          <select
-            value={selectedPreset}
-            onChange={(e) => onPresetChange(e.target.value)}
-            disabled={loading}
-            style={{ minWidth: "330px", fontWeight: 600 }}
-          >
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", alignItems: "flex-end" }}>
+          <div className="controls-row" style={{ marginBottom: 0 }}>
+            <label style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--forest)" }}>
+              Journal Standard:
+            </label>
+            <select
+              value={selectedPreset}
+              onChange={(e) => onPresetChange(e.target.value)}
+              disabled={loading}
+              style={{ minWidth: "330px", fontWeight: 600 }}
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {cslStyles.length > 0 && (
+            <div className="controls-row" style={{ marginBottom: 0 }}>
+              <label style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--forest)" }}>
+                Citation Style ({cslStyles.length}):
+              </label>
+              <select
+                value={selectedCsl}
+                onChange={(e) => onCslChange && onCslChange(e.target.value)}
+                disabled={loading}
+                style={{ minWidth: "330px", fontWeight: 600 }}
+              >
+                <option value="">Journal Default ({currentPresetObj?.citation_style?.toUpperCase() || "APA"})</option>
+                {cslStyles.map((s) => (
+                  <option key={s.id} value={s.filename}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       </div>
 
@@ -85,7 +113,9 @@ export default function UploadDropzone({
           <span>
             Citation Style:{" "}
             <strong>
-              {currentPresetObj.citation_label || currentPresetObj.citation_style?.toUpperCase()}
+              {currentCslObj
+                ? `${currentCslObj.title} (${currentCslObj.citation_format})`
+                : currentPresetObj.citation_label || currentPresetObj.citation_style?.toUpperCase()}
             </strong>
           </span>
           <span>•</span>
@@ -95,6 +125,23 @@ export default function UploadDropzone({
               {currentPresetObj.abstract_min}–{currentPresetObj.abstract_max} words
             </strong>
           </span>
+        </div>
+      )}
+
+      {cslExample && (
+        <div
+          style={{
+            fontSize: "12.5px",
+            color: "var(--forest)",
+            background: "#f8f6f1",
+            border: "1px solid #e5dfd3",
+            padding: "9px 14px",
+            borderRadius: "8px",
+            marginBottom: "14px",
+            fontFamily: "Georgia, serif",
+          }}
+        >
+          <strong>Mendeley CSL Preview:</strong> {cslExample}
         </div>
       )}
 
