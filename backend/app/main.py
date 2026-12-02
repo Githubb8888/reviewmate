@@ -130,18 +130,27 @@ def delete_manuscript(manuscript_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"deleted": True}
 
+from urllib.parse import parse_qs, urlencode
+from fastapi.middleware.cors import CORSMiddleware
+
+
 class NormalizeApiPrefixMiddleware:
     def __init__(self, asgi_app):
         self.asgi_app = asgi_app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
-            path = scope.get("path", "")
-            raw_path = scope.get("raw_path", b"").decode("utf-8", errors="ignore")
-            if path in ("/api/index", "/index") and raw_path:
-                path = raw_path.split("?")[0]
+            qs = scope.get("query_string", b"").decode("utf-8", errors="ignore")
+            params = parse_qs(qs, keep_blank_values=True)
+            if "__path" in params:
+                raw_target = params.pop("__path")[0]
+                scope["query_string"] = urlencode(params, doseq=True).encode("utf-8")
+                path = "/" + raw_target.lstrip("/")
+            else:
+                path = scope.get("path", "")
+
             scope["root_path"] = ""
-            if path and not path.startswith("/api/") and path != "/api":
+            if path and path not in ("/", "/docs", "/openapi.json") and not path.startswith("/api/") and path != "/api":
                 path = "/api" + (path if path.startswith("/") else "/" + path)
             scope["path"] = path
         await self.asgi_app(scope, receive, send)
