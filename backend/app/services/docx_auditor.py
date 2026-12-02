@@ -72,10 +72,16 @@ def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
         "page_count": None,
     }
 
-
-def audit_docx(file_bytes: bytes, filename: str, preset_id: str = "jurnal_pencerahan") -> dict:
-    preset = get_preset(preset_id)
-    parsed = _extract_document_data(file_bytes, filename)
+def audit_docx(
+    content: bytes,
+    filename: str,
+    preset_id: str,
+    csl_file: str | None = None,
+) -> dict:
+    preset = dict(get_preset(preset_id))
+    if csl_file:
+        preset["csl_file"] = csl_file
+    parsed = _extract_document_data(content, filename)
     is_pdf = parsed["is_pdf"]
     paragraphs = parsed["paragraphs"]
     doc = parsed["doc"]
