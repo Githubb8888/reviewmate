@@ -24,9 +24,9 @@ export default function App() {
       abstract_max: 250,
     },
   ]);
-  const [selectedPreset, setSelectedPreset] = useState("jurnal_pencerahan");
   const [cslStyles, setCslStyles] = useState([]);
-  const [selectedCsl, setSelectedCsl] = useState("");
+  // Единый выбор: "preset:<id>" или "csl:<filename>"
+  const [selectedStandard, setSelectedStandard] = useState("preset:jurnal_pencerahan");
   const [cslExample, setCslExample] = useState("");
   const [manuscripts, setManuscripts] = useState([]);
   const [activeManuscript, setActiveManuscript] = useState(null);
@@ -59,24 +59,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!selectedCsl) {
+    if (!selectedStandard.startsWith("csl:")) {
       setCslExample("");
       return;
     }
-    fetchCslPreview(selectedCsl)
+    const filename = selectedStandard.slice(4);
+    fetchCslPreview(filename)
       .then((data) => setCslExample(data.example || ""))
       .catch(() => setCslExample(""));
-  }, [selectedCsl]);
+  }, [selectedStandard]);
 
   const handleUpload = async (file) => {
     setLoading(true);
+    const isCsl = selectedStandard.startsWith("csl:");
+    const presetId = isCsl ? "apa_sinta" : selectedStandard.slice(7);
+    const cslFile = isCsl ? selectedStandard.slice(4) : "";
+
     try {
       const [updatedManuscript] = await Promise.all([
         auditManuscript(
           file,
-          selectedPreset,
+          presetId,
           revisionTarget ? revisionTarget.id : null,
-          selectedCsl
+          cslFile
         ),
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]);
@@ -138,11 +143,9 @@ export default function App() {
       <main className="container">
         <UploadDropzone
           presets={presets}
-          selectedPreset={selectedPreset}
-          onPresetChange={setSelectedPreset}
           cslStyles={cslStyles}
-          selectedCsl={selectedCsl}
-          onCslChange={setSelectedCsl}
+          selectedStandard={selectedStandard}
+          onStandardChange={setSelectedStandard}
           cslExample={cslExample}
           onUpload={handleUpload}
           loading={loading}

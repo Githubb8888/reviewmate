@@ -8,12 +8,10 @@ const SCAN_STEPS = [
 ];
 
 export default function UploadDropzone({
-  presets,
-  selectedPreset,
-  onPresetChange,
+  presets = [],
   cslStyles = [],
-  selectedCsl = "",
-  onCslChange,
+  selectedStandard,
+  onStandardChange,
   cslExample = "",
   onUpload,
   loading,
@@ -25,8 +23,16 @@ export default function UploadDropzone({
   const [activeFileName, setActiveFileName] = useState("");
   const inputRef = useRef(null);
 
-  const currentPresetObj = presets.find((p) => p.id === selectedPreset) || presets[0];
-  const currentCslObj = cslStyles.find((s) => s.filename === selectedCsl);
+  const isCsl = selectedStandard.startsWith("csl:");
+  const activeId = isCsl ? selectedStandard.slice(4) : selectedStandard.slice(7);
+
+  const currentPresetObj = isCsl
+    ? presets.find((p) => p.id === "apa_sinta") || presets[0]
+    : presets.find((p) => p.id === activeId) || presets[0];
+
+  const currentCslObj = isCsl
+    ? cslStyles.find((s) => s.filename === activeId)
+    : null;
 
   useEffect(() => {
     if (!loading) {
@@ -52,7 +58,7 @@ export default function UploadDropzone({
 
   return (
     <div className="card card-accent-top">
-      <div className="controls-row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: "16px" }}>
+      <div className="controls-row" style={{ justifyContent: "space-between", gap: "16px" }}>
         <div>
           <h2 style={{ fontSize: "20px", marginBottom: "2px", color: "var(--forest)" }}>
             Manuscript Preflight Inspection
@@ -62,52 +68,46 @@ export default function UploadDropzone({
           </p>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px", alignItems: "flex-end" }}>
-          <div className="controls-row" style={{ marginBottom: 0 }}>
-            <label style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--forest)" }}>
-              Journal Standard:
-            </label>
-            <select
-              value={selectedPreset}
-              onChange={(e) => onPresetChange(e.target.value)}
-              disabled={loading}
-              style={{ minWidth: "330px", fontWeight: 600 }}
-            >
+        <div className="controls-row" style={{ marginBottom: 0 }}>
+          <label style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--forest)" }}>
+            Standard / Style:
+          </label>
+          <select
+            value={selectedStandard}
+            onChange={(e) => onStandardChange(e.target.value)}
+            disabled={loading}
+            style={{ minWidth: "350px", maxWidth: "430px", fontWeight: 600 }}
+          >
+            <optgroup label={`Journal Templates (${presets.length})`}>
               {presets.map((p) => (
-                <option key={p.id} value={p.id}>
+                <option key={p.id} value={`preset:${p.id}`}>
                   {p.name}
                 </option>
               ))}
-            </select>
-          </div>
+            </optgroup>
 
-          {cslStyles.length > 0 && (
-            <div className="controls-row" style={{ marginBottom: 0 }}>
-              <label style={{ fontSize: "13.5px", fontWeight: 700, color: "var(--forest)" }}>
-                Citation Style ({cslStyles.length}):
-              </label>
-              <select
-                value={selectedCsl}
-                onChange={(e) => onCslChange && onCslChange(e.target.value)}
-                disabled={loading}
-                style={{ minWidth: "330px", fontWeight: 600 }}
-              >
-                <option value="">Journal Default ({currentPresetObj?.citation_style?.toUpperCase() || "APA"})</option>
+            {cslStyles.length > 0 && (
+              <optgroup label={`Mendeley CSL Citation Styles (${cslStyles.length})`}>
                 {cslStyles.map((s) => (
-                  <option key={s.id} value={s.filename}>
+                  <option key={s.id} value={`csl:${s.filename}`}>
                     {s.title}
                   </option>
                 ))}
-              </select>
-            </div>
-          )}
+              </optgroup>
+            )}
+          </select>
         </div>
       </div>
 
       {currentPresetObj && (
         <div className="preset-meta-bar">
           <span>
-            Publisher / Scope: <strong>{currentPresetObj.publisher || "Academic Journal"}</strong>
+            Publisher / Scope:{" "}
+            <strong>
+              {currentCslObj
+                ? "International Academic Standard (Mendeley CSL)"
+                : currentPresetObj.publisher || "Academic Journal"}
+            </strong>
           </span>
           <span>•</span>
           <span>
@@ -141,7 +141,7 @@ export default function UploadDropzone({
             fontFamily: "Georgia, serif",
           }}
         >
-          <strong>Mendeley CSL Preview:</strong> {cslExample}
+          <strong>Mendeley CSL Format Preview:</strong> {cslExample}
         </div>
       )}
 
