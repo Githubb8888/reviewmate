@@ -1,22 +1,23 @@
 import os
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-# Вставь сюда свою строку подключения из Neon.tech
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://neondb_owner:npg_CEYngQ2s1LKk@ep-dry-meadow-bedl5jly-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
-)
+load_dotenv()
 
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+raw_url = (os.getenv("DATABASE_URL") or "").strip().strip("'\"")
+if raw_url.startswith("psql "):
+    raw_url = raw_url[5:].strip().strip("'\"")
 
-engine = create_engine(
-    DATABASE_URL,
-    pool_pre_ping=True,
-    pool_recycle=300,
-)
+if raw_url.startswith("postgres://"):
+    raw_url = "postgresql+psycopg://" + raw_url[len("postgres://"):]
+elif raw_url.startswith("postgresql://"):
+    raw_url = "postgresql+psycopg://" + raw_url[len("postgresql://"):]
 
+if not raw_url:
+    raise RuntimeError("DATABASE_URL environment variable is not set.")
+
+engine = create_engine(raw_url, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
