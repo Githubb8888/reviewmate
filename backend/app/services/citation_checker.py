@@ -1,5 +1,83 @@
 import re
+import xml.etree.ElementTree as ET
 from datetime import datetime
+from pathlib import Path
+
+from citeproc import (
+    Citation,
+    CitationItem,
+    CitationStylesBibliography,
+    CitationStylesStyle,
+    formatter,
+)
+from citeproc.source.json import CiteProcJSON
+
+CSL_DIR = Path(__file__).resolve().parent.parent / "csl_styles"
+CSL_NS = {"cs": "http://purl.org/net/xbiblio/csl"}
+
+
+def list_available_csl_styles() -> list[dict]:
+    """Возвращает список всех .csl стилей Mendeley, лежащих в backend/app/csl_styles/."""
+    styles = []
+    if not CSL_DIR.exists():
+        return styles
+    for csl_file in sorted(CSL_DIR.glob("*.csl")):
+        try:
+            root = ET.parse(csl_file).getroot()
+            title_el = root.find(".//cs:info/cs:title", CSL_NS)
+            cat_el = root.find(".//cs:info/cs:category[@citation-format]", CSL_NS)
+            styles.append({
+                "id": csl_file.stem,
+                "filename": csl_file.name,
+                "title": title_el.text.strip() if title_el is not None and title_el.text else csl_file.stem,
+                "citation_format": cat_el.attrib.get("citation-format", "author-date") if cat_el is not None else "author-date",
+            })
+        except Exception:
+            continue
+    return styles
+
+
+def get_csl_metadata(csl_filename: str | None) -> dict | None:
+    """Читает официальное название и тип (numeric / author-date) из конкретного .csl файла."""
+    if not csl_filename:
+        return None
+    csl_path = CSL_DIR / csl_filename
+    if not csl_path.exists():
+        return None
+    try:
+        root = ET.parse(csl_path).getroot()
+        title_el = root.find(".//cs:info/cs:title", CSL_NS)
+        cat_el = root.find(".//cs:info/cs:category[@citation-format]", CSL_NS)
+        return {
+            "title": title_el.text.strip() if title_el is not None and title_el.text else csl_path.stem,
+            "citation_format": cat_el.attrib.get("citation-format", "author-date") if cat_el is not None else "author-date",
+            "path": str(csl_path),
+        }
+    except Exception:
+        return None
+
+
+def format_reference_example(csl_filename: str) -> str:
+    """Генерирует эталонный пример ссылки через citeproc-py по выбранному .csl файлу."""
+    csl_path = CSL_DIR / csl_filename
+    if not csl_path.exists():
+        return ""
+    sample_data = [{
+        "id": "ref1",
+        "type": "article-journal",
+        "title": "Academic Publishing Compliance",
+        "author": [{"family": "Bozorov", "given": "Huseyn"}],
+        "container-title": "Journal of Computer Science",
+        "issued": {"date-parts": [[2026]]},
+        "volume": "14",
+        "page": "101-115",
+        "DOI": "10.1000/jcs.2026",
+    }]
+    bib_source = CiteProcJSON(sample_data)
+    style = CitationStylesStyle(str(csl_path), validate=False)
+    bibliography = CitationStylesBibliography(style, bib_source, formatter.plain)
+    bibliography.register(Citation([CitationItem("ref1")]))
+    return "".join(str(item) for item in bibliography.bibliography()).strip()
 
 
 def check_citations(
@@ -9,9 +87,22 @@ def check_citations(
 ) -> list[dict]:
     issues = []
     style = preset.get("citation_style", "apa")
+    csl_file = preset.get("csl_file")  # например: "apa-6th-edition.csl" или "ieee.csl"
     recency_years = preset.get("recency_years", 5)
     recency_min_pct = preset.get("recency_min_pct", 50)
     require_doi = preset.get("require_doi", False)
+
+    csl_meta = get_csl_metadata(csl_file)
+    style_display_name = (
+        csl_meta["title"]
+        if csl_meta
+        else preset.get("citation_label", "IEEE" if style == "ieee" else "APA 7th Edition")
+    )
+    is_numeric_style = (
+        csl_meta["citation_format"] == "numeric"
+        if csl_meta
+        else (style == "ieee")
+    )
 
     full_body = "\n".join(body_paragraphs)
     clean_refs = [r.strip() for r in reference_lines if len(r.strip()) > 10]
@@ -23,12 +114,12 @@ def check_citations(
             "severity": "critical",
             "title": "References section is empty or unrecognized",
             "detail": "No formatted bibliographic entries were detected after the References heading.",
-            "suggestion_en": "Please provide a complete References section formatted according to APA 7th Edition guidelines.",
-            "suggestion_id": "Mohon lengkapi bagian Daftar Pustaka sesuai dengan pedoman APA 7th Edition."
+            "suggestion_en": f"Please provide a complete References section formatted according to {style_display_name} guidelines.",
+            "suggestion_id": f"Mohon lengkapi bagian Daftar Pustaka sesuai dengan pedoman {style_display_name}."
         })
         return issues
 
-    # 1. Literature Recency Check (e.g., >= 80% within last 10 years for Jurnal Pencerahan)
+    # 1. Literature Recency Check
     current_year = datetime.now().year
     years = [int(y) for y in re.findall(r"\b(19\d{2}|20\d{2})\b", "\n".join(clean_refs))]
     recent_years = [y for y in years if y >= current_year - recency_years]
@@ -59,7 +150,6 @@ def check_citations(
 
     # 2. Active DOI Coverage Check
     if require_doi:
-        doi_ratio = round((doi_count / len(clean_refs)) * 100)
         if doi_count < len(clean_refs):
             issues.append({
                 "id": "ref_doi_missing",
@@ -76,19 +166,19 @@ def check_citations(
                 "category": "citations",
                 "severity": "passed",
                 "title": f"All {doi_count} references include active DOI links (100%)",
-                "detail": "Bibliographic metadata conforms to Crossref / APA 7th DOI standards.",
+                "detail": f"Bibliographic metadata conforms to Crossref / {style_display_name} DOI standards.",
                 "suggestion_en": "",
                 "suggestion_id": ""
             })
 
-    # 3. Cross-reference check (IEEE Numbered vs APA Author-Year)
-    if style == "ieee":
+    # 3. Cross-reference check (Numeric CSL / IEEE vs Author-Year CSL / APA)
+    if is_numeric_style:
         in_text_nums = set(int(n) for n in re.findall(r"\[(\d+)\]", full_body))
         ref_nums = set()
         for r in clean_refs:
-            m = re.match(r"^\[(\d+)\]", r)
+            m = re.match(r"^(?:\[(\d+)\]|(\d+)\.)", r)
             if m:
-                ref_nums.add(int(m.group(1)))
+                ref_nums.add(int(m.group(1) or m.group(2)))
 
         missing_in_refs = sorted(in_text_nums - ref_nums)
         uncited_in_body = sorted(ref_nums - in_text_nums)
@@ -99,9 +189,9 @@ def check_citations(
                 "category": "citations",
                 "severity": "critical",
                 "title": f"In-text citations {missing_in_refs} missing from References",
-                "detail": "Bracketed citations appear in the manuscript body without matching entries in the bibliography.",
-                "suggestion_en": f"Please add complete reference entries for citations {missing_in_refs} in the References section.",
-                "suggestion_id": f"Mohon tambahkan sumber referensi yang hilang untuk kutipan {missing_in_refs} di Daftar Pustaka."
+                "detail": f"Numbered citations appear in the manuscript body without matching {style_display_name} bibliography entries.",
+                "suggestion_en": f"Please add complete {style_display_name} reference entries for citations {missing_in_refs} in the References section.",
+                "suggestion_id": f"Mohon tambahkan sumber referensi {style_display_name} yang hilang untuk kutipan {missing_in_refs} di Daftar Pustaka."
             })
         if uncited_in_body:
             issues.append({
@@ -118,8 +208,8 @@ def check_citations(
                 "id": "ieee_sync_ok",
                 "category": "citations",
                 "severity": "passed",
-                "title": "All numbered citations [n] match the References list",
-                "detail": f"Verified {len(in_text_nums)} unique bracketed citations across the manuscript.",
+                "title": f"All numbered citations match the {style_display_name} References list",
+                "detail": f"Verified {len(in_text_nums)} unique numbered citations across the manuscript.",
                 "suggestion_en": "",
                 "suggestion_id": ""
             })
@@ -143,15 +233,15 @@ def check_citations(
                 "severity": "critical",
                 "title": f"Unmatched in-text citations ({len(missing_authors)}): {', '.join(missing_authors[:6])}",
                 "detail": "These authors are cited in the manuscript body but do not appear in the References section.",
-                "suggestion_en": f"Please include full APA 7th reference entries for cited sources: {', '.join(missing_authors)}.",
-                "suggestion_id": f"Mohon lengkapi referensi APA 7th yang dikutip dalam teks namun belum ada di Daftar Pustaka: {', '.join(missing_authors)}."
+                "suggestion_en": f"Please include full {style_display_name} reference entries for cited sources: {', '.join(missing_authors)}.",
+                "suggestion_id": f"Mohon lengkapi referensi {style_display_name} yang dikutip dalam teks namun belum ada di Daftar Pustaka: {', '.join(missing_authors)}."
             })
         else:
             issues.append({
                 "id": "apa_sync_ok",
                 "category": "citations",
                 "severity": "passed",
-                "title": "All in-text APA citations match the References list",
+                "title": f"All in-text citations match the {style_display_name} References list",
                 "detail": f"Cross-checked {len(cited_surnames)} unique cited author surnames.",
                 "suggestion_en": "",
                 "suggestion_id": ""
@@ -165,9 +255,9 @@ def check_citations(
                 "category": "citations",
                 "severity": "warning",
                 "title": "References list is not sorted alphabetically",
-                "detail": "APA 7th requires references to be ordered strictly from A to Z by first author surname.",
-                "suggestion_en": "Please sort the References list alphabetically by the first author's surname according to APA 7th guidelines.",
-                "suggestion_id": "Mohon urutkan Daftar Pustaka secara alfabetis berdasarkan nama belakang penulis pertama sesuai standar APA 7th."
+                "detail": f"{style_display_name} requires references to be ordered strictly from A to Z by first author surname.",
+                "suggestion_en": f"Please sort the References list alphabetically by the first author's surname according to {style_display_name} guidelines.",
+                "suggestion_id": f"Mohon urutkan Daftar Pustaka secara alfabetis berdasarkan nama belakang penulis pertama sesuai standar {style_display_name}."
             })
         elif first_words:
             issues.append({
