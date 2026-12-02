@@ -1,0 +1,816 @@
+import io
+import re
+from collections import Counter
+from docx import Document
+from docx.oxml.ns import qn
+from pypdf import PdfReader
+from app.services.presets import get_preset
+from app.services.citation_checker import check_citations
+
+
+def _has_vertical_table_borders(table) -> bool:
+    tblPr = table._tbl.tblPr
+    if tblPr is None:
+        return False
+    borders = tblPr.find(qn("w:tblBorders"))
+    if borders is None:
+        return False
+    for side in ("w:left", "w:right", "w:insideV"):
+        el = borders.find(qn(side))
+        if el is not None:
+            val = el.get(qn("w:val"))
+            if val not in (None, "none", "nil"):
+                return True
+    return False
+
+
+def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
+    is_pdf = filename.lower().endswith(".pdf")
+
+    if is_pdf:
+        reader = PdfReader(io.BytesIO(file_bytes))
+        if not reader.pages:
+            raise ValueError("The uploaded PDF file contains zero pages.")
+
+        paragraphs = []
+        for page in reader.pages:
+            raw_text = page.extract_text() or ""
+            for line in raw_text.splitlines():
+                cleaned = line.strip()
+                if cleaned:
+                    paragraphs.append(cleaned)
+
+        first_page = reader.pages[0]
+        width_mm = round(float(first_page.mediabox.width) * 0.352778)
+        height_mm = round(float(first_page.mediabox.height) * 0.352778)
+        doc_author_prop = (reader.metadata.author or "").strip() if reader.metadata else ""
+
+        return {
+            "is_pdf": True,
+            "paragraphs": paragraphs,
+            "doc": None,
+            "width_mm": width_mm,
+            "height_mm": height_mm,
+            "doc_author_prop": doc_author_prop,
+            "page_count": len(reader.pages),
+        }
+
+    doc = Document(io.BytesIO(file_bytes))
+    paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+    section = doc.sections[0]
+    width_mm = round(section.page_width.mm) if section.page_width else 210
+    height_mm = round(section.page_height.mm) if section.page_height else 297
+    doc_author_prop = (doc.core_properties.author or "").strip()
+
+    return {
+        "is_pdf": False,
+        "paragraphs": paragraphs,
+        "doc": doc,
+        "width_mm": width_mm,
+        "height_mm": height_mm,
+        "doc_author_prop": doc_author_prop,
+        "page_count": None,
+    }
+
+
+def audit_docx(file_bytes: bytes, filename: str, preset_id: str = "jurnal_pencerahan") -> dict:
+    preset = get_preset(preset_id)
+    parsed = _extract_document_data(file_bytes, filename)
+    is_pdf = parsed["is_pdf"]
+    paragraphs = parsed["paragraphs"]
+    doc = parsed["doc"]
+
+    issues = []
+
+    if is_pdf:
+        issues.append({
+            "id": "pdf_mode_info",
+            "category": "layout",
+            "severity": "passed",
+            "title": f"PDF text & geometry layer extracted ({parsed['page_count']} pages)",
+            "detail": "Auditing page dimensions, double-blind metadata, IMRAD hierarchy, and citations.",
+            "suggestion_en": "",
+            "suggestion_id": ""
+        })
+
+    # =========================================================
+    # BLOCK 1: METADATA, HEADER & DOUBLE-BLIND COMPLIANCE
+    # =========================================================
+    title = paragraphs[0] if paragraphs else filename
+    header_block = "\n".join(paragraphs[:14 if is_pdf else 10])
+
+    # 1. Manuscript Title Check (Length + ALL CAPS vs Title Case)
+    title_words = title.split()
+    max_title_words = preset.get("title_max_words", 20)
+    require_all_caps = preset.get("title_require_all_caps", False)
+
+    if len(title_words) < 4 or len(title_words) > max_title_words:
+        issues.append({
+            "id": "meta_title_len",
+            "category": "metadata",
+            "severity": "warning",
+            "title": f"Title word count ({len(title_words)} words) exceeds limit (max {max_title_words} words)",
+            "detail": f"Journal guidelines specify a concise title of up to {max_title_words} words.",
+            "suggestion_en": f"Please revise the manuscript title to be concise and within the maximum limit of {max_title_words} words.",
+            "suggestion_id": f"Mohon ringkas judul artikel agar tidak melebihi batas maksimal {max_title_words} kata."
+        })
+    elif require_all_caps and not title.isupper():
+        issues.append({
+            "id": "meta_title_caps",
+            "category": "metadata",
+            "severity": "warning",
+            "title": "Manuscript title must be formatted in ALL CAPS",
+            "detail": "Jurnal Pencerahan requires the primary title in Times New Roman 11 pt, Bold, ALL CAPS, centered.",
+            "suggestion_en": "Please format the main manuscript title in ALL CAPS (Bold, centered) as required by the journal template.",
+            "suggestion_id": "Mohon ubah format judul utama artikel menjadi HURUF KAPITAL SEMUA (Bold, rata tengah) sesuai template."
+        })
+    elif not require_all_caps and title.isupper() and len(title) > 15:
+        issues.append({
+            "id": "meta_title_caps",
+            "category": "metadata",
+            "severity": "warning",
+            "title": "Manuscript title is formatted in ALL CAPS",
+            "detail": "Editorial guidelines prefer Title Case capitalization rather than full uppercase.",
+            "suggestion_en": "Please format the title using Title Case rather than ALL CAPS.",
+            "suggestion_id": "Mohon ubah format penulisan judul dari huruf kapital semua menjadi Title Case."
+        })
+    else:
+        issues.append({
+            "id": "meta_title_ok",
+            "category": "metadata",
+            "severity": "passed",
+            "title": f"Manuscript title meets length & case rules ({len(title_words)}/{max_title_words} words)",
+            "detail": "Capitalization and word count comply with template specifications.",
+            "suggestion_en": "",
+            "suggestion_id": ""
+        })
+
+    # 2. Author Byline Check (No academic degrees/titles)
+    author_line = paragraphs[1] if len(paragraphs) > 1 else "Unknown Author"
+    degree_pattern = r"\b(Prof\.|Dr\.|Ir\.|M\.T\.|M\.Kom\.|S\.Kom\.|S\.T\.|Ph\.D\.|M\.Sc\.|M\.Pd\.)"
+    found_degrees = re.findall(degree_pattern, "\n".join(paragraphs[1:7]))
+    if found_degrees:
+        issues.append({
+            "id": "meta_author_degrees",
+            "category": "metadata",
+            "severity": "critical",
+            "title": f"Academic degrees detected in author byline ({', '.join(sorted(set(found_degrees)))})",
+            "detail": "Full author names must be listed without academic titles or degrees.",
+            "suggestion_en": "Please remove all academic titles and degrees (e.g., Prof., Dr., M.T., S.Kom.) from the author names.",
+            "suggestion_id": "Mohon hapus seluruh gelar akademik (seperti Prof., Dr., M.T., S.Kom.) pada penulisan nama penulis."
+        })
+    else:
+        issues.append({
+            "id": "meta_author_ok",
+            "category": "metadata",
+            "severity": "passed",
+            "title": "Author byline free of academic titles/degrees",
+            "detail": f"Author line: {author_line[:85]}",
+            "suggestion_en": "",
+            "suggestion_id": ""
+        })
+
+    # 3. Affiliation, Email, ORCID iD & Double-Blind Metadata Check
+    emails = re.findall(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", header_block)
+    author_email = emails[0] if emails else ""
+    has_affiliation = bool(
+        re.search(
+            r"\b(university|universitas|institut|institute|department|departemen|faculty|fakultas|college|sekolah tinggi)\b",
+            header_block,
+            re.I,
+        )
+    )
+    orcid_matches = re.findall(r"\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b", "\n".join(paragraphs))
+
+    if not author_email or not has_affiliation:
+        missing_parts = []
+        if not has_affiliation:
+            missing_parts.append("institutional affiliation")
+        if not author_email:
+            missing_parts.append("corresponding email")
+        issues.append({
+            "id": "meta_contact_missing",
+            "category": "metadata",
+            "severity": "critical",
+            "title": f"Missing header metadata: {', '.join(missing_parts)}",
+            "detail": "Author affiliation, correspondence address, active email, and ORCID iD are required.",
+            "suggestion_en": "Please include complete institutional affiliation, corresponding email address, and ORCID iDs.",
+            "suggestion_id": "Mohon lengkapi afiliasi institusi, alamat email korespondensi, serta ORCID iD penulis."
+        })
+    else:
+        issues.append({
+            "id": "meta_contact_ok",
+            "category": "metadata",
+            "severity": "passed",
+            "title": "Affiliation & corresponding email verified",
+            "detail": f"Email: {author_email}" + (f" • ORCID: {orcid_matches[0]}" if orcid_matches else ""),
+            "suggestion_en": "",
+            "suggestion_id": ""
+        })
+
+    if preset.get("check_orcid_and_blind"):
+        if not orcid_matches:
+            issues.append({
+                "id": "meta_orcid_missing",
+                "category": "metadata",
+                "severity": "warning",
+                "title": "ORCID iD not detected in author metadata",
+                "detail": "Journal guidelines require authors to list their ORCID iDs (0000-000X-XXXX-XXXX).",
+                "suggestion_en": "Please provide valid ORCID iDs (format: 0000-0000-0000-0000) for the authors.",
+                "suggestion_id": "Mohon cantumkan ORCID iD penulis (format: 0000-0000-0000-0000) sesuai pedoman jurnal."
+            })
+
+        doc_author_prop = parsed["doc_author_prop"]
+        if doc_author_prop and doc_author_prop.lower() not in ("", "user", "author", "admin"):
+            issues.append({
+                "id": "meta_blind_props",
+                "category": "metadata",
+                "severity": "warning",
+                "title": f"File properties contain author identity ('{doc_author_prop}')",
+                "detail": "For double-blind peer review, identifying document properties should be scrubbed before reviewer dispatch.",
+                "suggestion_en": "Note: Ensure identifying file metadata is cleared for double-blind peer review compliance.",
+                "suggestion_id": "Catatan: Pastikan metadata identitas pada properti file dibersihkan untuk proses double-blind review."
+            })
+
+    # 4. Abstract Word Count & Keywords Limit Check (supports multi-line PDF abstracts)
+    abstract_text = ""
+    keywords_line = ""
+
+    if is_pdf:
+        abs_lines = []
+        in_abs = False
+        for p in paragraphs[:40]:
+            low = p.lower()
+            if low.startswith("abstract") or low.startswith("abstrak"):
+                in_abs = True
+                cleaned = re.sub(r"^(abstract|abstrak)\s*[:\-–]?\s*", "", p, flags=re.I)
+                if cleaned:
+                    abs_lines.append(cleaned)
+                continue
+            if low.startswith("keywords") or low.startswith("kata kunci"):
+                keywords_line = p
+                if in_abs:
+                    break
+                continue
+            if in_abs:
+                if re.match(r"^(\d+[\.\)]\s*)?(introduction|pendahuluan)\b", low):
+                    break
+                abs_lines.append(p)
+        abstract_text = " ".join(abs_lines)
+    else:
+        for idx, p in enumerate(paragraphs[:18]):
+            low = p.lower()
+            if low.startswith("abstract") or low.startswith("abstrak"):
+                cleaned = re.sub(r"^(abstract|abstrak)\s*[:\-–]?\s*", "", p, flags=re.I)
+                if len(cleaned.split()) == 0 and idx + 1 < len(paragraphs):
+                    abstract_text = paragraphs[idx + 1]
+                else:
+                    abstract_text = cleaned
+            if low.startswith("keywords") or low.startswith("kata kunci"):
+                keywords_line = p
+
+    abs_words = len(abstract_text.split())
+    if abs_words == 0:
+        issues.append({
+            "id": "meta_abs_missing",
+            "category": "metadata",
+            "severity": "critical",
+            "title": "Abstract section not detected",
+            "detail": "Unable to extract the single-paragraph abstract at the beginning of the manuscript.",
+            "suggestion_en": "Please ensure the Abstract section is clearly labeled and placed before the Introduction.",
+            "suggestion_id": "Mohon pastikan bagian Abstrak diberi label yang jelas sebelum Pendahuluan."
+        })
+    elif abs_words < preset["abstract_min"] or abs_words > preset["abstract_max"]:
+        issues.append({
+            "id": "meta_abs_len",
+            "category": "metadata",
+            "severity": "warning",
+            "title": f"Abstract word count ({abs_words} words) outside limit ({preset['abstract_min']}–{preset['abstract_max']})",
+            "detail": "The abstract must summarize purpose, method, and principal findings within the word limit.",
+            "suggestion_en": f"Please adjust the Abstract length to strictly fall within {preset['abstract_min']}–{preset['abstract_max']} words.",
+            "suggestion_id": f"Mohon sesuaikan panjang Abstrak agar berada di rentang {preset['abstract_min']}–{preset['abstract_max']} kata."
+        })
+    else:
+        issues.append({
+            "id": "meta_abs_ok",
+            "category": "metadata",
+            "severity": "passed",
+            "title": f"Abstract length compliant ({abs_words} words)",
+            "detail": f"Within target range of {preset['abstract_min']}–{preset['abstract_max']} words.",
+            "suggestion_en": "",
+            "suggestion_id": ""
+        })
+
+    if not keywords_line:
+        issues.append({
+            "id": "meta_kw_missing",
+            "category": "metadata",
+            "severity": "warning",
+            "title": "Keywords line is missing",
+            "detail": f"Please provide up to {preset['keywords_max']} indexing keywords below the Abstract.",
+            "suggestion_en": f"Please add {preset['keywords_min']}–{preset['keywords_max']} relevant Keywords immediately below the Abstract.",
+            "suggestion_id": f"Mohon tambahkan maksimal {preset['keywords_max']} Kata Kunci tepat di bawah Abstrak."
+        })
+    else:
+        kw_body = re.sub(r"^(keywords|kata kunci)\s*[:\-–]?\s*", "", keywords_line, flags=re.I)
+        kw_list = [k.strip() for k in re.split(r"[;,]", kw_body) if k.strip()]
+        if len(kw_list) > preset["keywords_max"]:
+            issues.append({
+                "id": "meta_kw_too_many",
+                "category": "metadata",
+                "severity": "warning",
+                "title": f"Too many keywords ({len(kw_list)} provided vs. max {preset['keywords_max']})",
+                "detail": f"Journal guidelines allow a maximum of {preset['keywords_max']} keywords.",
+                "suggestion_en": f"Please reduce the number of keywords to a maximum of {preset['keywords_max']}.",
+                "suggestion_id": f"Mohon kurangi jumlah kata kunci menjadi maksimal {preset['keywords_max']} kata kunci."
+            })
+        else:
+            issues.append({
+                "id": "meta_kw_ok",
+                "category": "metadata",
+                "severity": "passed",
+                "title": f"Indexing Keywords verified ({len(kw_list)} keywords)",
+                "detail": keywords_line[:90],
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    # 4b. Structured Abstract Check
+    if preset.get("check_structured_abstract") and abs_words > 0:
+        abs_low = abstract_text.lower()
+        elements = {
+            "objective/purpose": r"\b(aim|aims|objective|objectives|purpose|investigate|investigates|study|propose|proposes)\b",
+            "methods": r"\b(method|methods|methodology|using|approach|experiment|experiments|survey|analyzed|dataset)\b",
+            "results": r"\b(result|results|finding|findings|show|shows|showed|demonstrated|achieved|reduced|improved)\b",
+            "impact/implication": r"\b(impact|implication|implications|significance|contribute|contributes|practical|useful|benefit)\b",
+        }
+        missing_elements = [label for label, pat in elements.items() if not re.search(pat, abs_low)]
+        if missing_elements:
+            issues.append({
+                "id": "meta_abs_structured",
+                "category": "metadata",
+                "severity": "warning",
+                "title": f"Structured Abstract missing key components: {', '.join(missing_elements)}",
+                "detail": "Journal guidelines require a structured abstract covering objective, methods, results, and impact.",
+                "suggestion_en": f"Please ensure the Abstract explicitly covers: {', '.join(missing_elements)}.",
+                "suggestion_id": f"Mohon lengkapi komponen Abstrak terstruktur berikut: {', '.join(missing_elements)}."
+            })
+        else:
+            issues.append({
+                "id": "meta_abs_structured_ok",
+                "category": "metadata",
+                "severity": "passed",
+                "title": "Structured Abstract components verified (Objective, Method, Results, Impact)",
+                "detail": "All core narrative elements required by the journal are present in the Abstract.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    # 4c. Mandatory Editorial Declarations Check
+    if preset.get("check_declarations"):
+        full_doc_low = "\n".join(paragraphs).lower()
+        decl_checks = {
+            "Ethics Statement": r"\b(ethic|ethics|ethical approval|informed consent)\b",
+            "Competing Interests": r"\b(competing interest|competing interests|conflict of interest|conflicts of interest)\b",
+            "Funding": r"\b(funding|funded by|financial support|grant)\b",
+            "Data Availability": r"\b(data availability|available upon request|repository|dataset available)\b",
+        }
+        missing_decls = [name for name, pat in decl_checks.items() if not re.search(pat, full_doc_low)]
+        if missing_decls:
+            issues.append({
+                "id": "meta_declarations_missing",
+                "category": "metadata",
+                "severity": "warning",
+                "title": f"Missing required declarations: {', '.join(missing_decls)}",
+                "detail": "Journal requires explicit Ethics, Competing Interests, Funding, and Data Availability statements.",
+                "suggestion_en": f"Please include the required editorial declarations before References: {', '.join(missing_decls)}.",
+                "suggestion_id": f"Mohon tambahkan pernyataan wajib sebelum Daftar Pustaka: {', '.join(missing_decls)}."
+            })
+        else:
+            issues.append({
+                "id": "meta_declarations_ok",
+                "category": "metadata",
+                "severity": "passed",
+                "title": "All mandatory declarations verified (Ethics, Competing Interests, Funding, Data)",
+                "detail": "Manuscript satisfies editorial compliance statements.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    # =========================================================
+    # BLOCK 2: IMRAD STRUCTURE & PROPORTIONAL SECTION WEIGHTS
+    # =========================================================
+    missing_sections = []
+    section_positions = {}
+    ref_start_idx = len(paragraphs)
+
+    for sec_key, aliases in preset["required_sections"]:
+        found = False
+        for idx, p in enumerate(paragraphs):
+            p_clean = re.sub(r"^[\dIVX]+[\.\)]\s*", "", p.lower()).strip(" :.-")
+            if any(
+                p_clean == alias
+                or p_clean.startswith(alias + " ")
+                or p_clean.startswith(alias + ":")
+                for alias in aliases
+            ):
+                found = True
+                section_positions[sec_key] = idx
+                if sec_key == "references":
+                    ref_start_idx = idx + 1
+                break
+        if not found:
+            missing_sections.append(aliases[0].title())
+
+    if missing_sections:
+        issues.append({
+            "id": "struct_imrad",
+            "category": "structure",
+            "severity": "critical",
+            "title": f"Missing required IMRAD sections: {', '.join(missing_sections)}",
+            "detail": "The manuscript does not contain all mandatory structural sections for this journal.",
+            "suggestion_en": f"Please structure the manuscript to include all required sections: {', '.join(missing_sections)}.",
+            "suggestion_id": f"Mohon lengkapi struktur artikel dengan bagian wajib berikut: {', '.join(missing_sections)}."
+        })
+    else:
+        issues.append({
+            "id": "struct_imrad_ok",
+            "category": "structure",
+            "severity": "passed",
+            "title": "All mandatory IMRAD sections present",
+            "detail": "Verified Abstract, Introduction, Method, Results & Discussion, Conclusion, and References.",
+            "suggestion_en": "",
+            "suggestion_id": ""
+        })
+
+    # Proportional Weight Analysis
+    if preset.get("check_section_weights") and all(
+        k in section_positions for k in ("introduction", "method", "results", "conclusion", "references")
+    ):
+        i_idx = section_positions["introduction"]
+        m_idx = section_positions["method"]
+        r_idx = section_positions["results"]
+        c_idx = section_positions["conclusion"]
+        ref_idx = section_positions["references"]
+
+        if i_idx < m_idx < r_idx < c_idx < ref_idx:
+            w_intro = sum(len(p.split()) for p in paragraphs[i_idx + 1 : m_idx])
+            w_method = sum(len(p.split()) for p in paragraphs[m_idx + 1 : r_idx])
+            w_results = sum(len(p.split()) for p in paragraphs[r_idx + 1 : c_idx])
+            w_concl = sum(len(p.split()) for p in paragraphs[c_idx + 1 : ref_idx])
+            total_body_words = w_intro + w_method + w_results + w_concl
+
+            if total_body_words >= 300:
+                pct_intro = round((w_intro / total_body_words) * 100)
+                pct_method = round((w_method / total_body_words) * 100)
+                pct_results = round((w_results / total_body_words) * 100)
+                pct_concl = round((w_concl / total_body_words) * 100)
+
+                weight_summary = f"Intro {pct_intro}% | Method {pct_method}% | Results & Disc. {pct_results}% | Concl. {pct_concl}%"
+                if pct_results < 45 or pct_intro > 35:
+                    issues.append({
+                        "id": "struct_weights_warn",
+                        "category": "structure",
+                        "severity": "warning",
+                        "title": f"Section weight imbalance ({weight_summary})",
+                        "detail": "Target weights: Introduction ~20%, Method ~10%, Results & Discussion ~65%, Conclusion ~5%.",
+                        "suggestion_en": f"Please rebalance section proportions toward journal guidelines (Intro ~20%, Method ~10%, Results & Discussion ~65%, Conclusion ~5%; currently {weight_summary}).",
+                        "suggestion_id": f"Mohon sesuaikan proporsi panjang bagian artikel (Pendahuluan ~20%, Metode ~10%, Hasil & Pembahasan ~65%, Kesimpulan ~5%; saat ini {weight_summary})."
+                    })
+                else:
+                    issues.append({
+                        "id": "struct_weights_ok",
+                        "category": "structure",
+                        "severity": "passed",
+                        "title": f"Section proportions balanced ({weight_summary})",
+                        "detail": "Aligns with target weights (~20% / ~10% / ~65% / ~5%).",
+                        "suggestion_en": "",
+                        "suggestion_id": ""
+                    })
+
+    # Sequential Section Numbering Check (1., 2., 3...)
+    top_nums = []
+    for p in paragraphs:
+        if len(p.split()) <= 10:
+            m = re.match(r"^(\d+)\.\s+[A-Za-z]", p)
+            if m:
+                top_nums.append(int(m.group(1)))
+
+    if top_nums:
+        expected = list(range(1, len(top_nums) + 1))
+        if top_nums != expected:
+            issues.append({
+                "id": "struct_numbering",
+                "category": "structure",
+                "severity": "warning",
+                "title": f"Discontinuous section numbering detected: {top_nums}",
+                "detail": "Primary section headings skip numbers or contain duplicate indices.",
+                "suggestion_en": "Please verify and fix the sequential numbering of main section headings.",
+                "suggestion_id": "Mohon periksa dan perbaiki urutan penomoran judul bagian utama artikel."
+            })
+        else:
+            issues.append({
+                "id": "struct_numbering_ok",
+                "category": "structure",
+                "severity": "passed",
+                "title": f"Section numbering is sequential (1–{len(top_nums)})",
+                "detail": "No gaps or duplicates found in primary headings.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    # =========================================================
+    # BLOCK 3: TEMPLATE STYLES, TABLES, FIGURES & TYPOGRAPHY
+    # =========================================================
+    if not is_pdf and preset.get("check_template_styles"):
+        available_styles = {s.name for s in doc.styles}
+        used_styles = {p.style.name for p in doc.paragraphs if p.style}
+        all_doc_styles = available_styles | used_styles
+        req_styles = preset.get("required_styles", [])
+        found_cp = [s for s in req_styles if s in all_doc_styles]
+
+        if not found_cp:
+            issues.append({
+                "id": "layout_template_styles",
+                "category": "layout",
+                "severity": "critical",
+                "title": "Official Jurnal Pencerahan template styles (CP_*) not detected",
+                "detail": f"Expected built-in styles such as {', '.join(req_styles[:4])}. Manuscript appears drafted outside the official .docx template.",
+                "suggestion_en": "Please prepare your manuscript using the official Jurnal Pencerahan .docx template and retain its built-in paragraph styles (CP_HEADING 1, CP_BODYTEXT, CP_ABSTRACT BODY, etc.).",
+                "suggestion_id": "Mohon gunakan template resmi Jurnal Pencerahan (.docx) dan pertahankan style bawaan template (CP_HEADING 1, CP_BODYTEXT, CP_ABSTRACT BODY, dll.)."
+            })
+        else:
+            issues.append({
+                "id": "layout_template_styles_ok",
+                "category": "layout",
+                "severity": "passed",
+                "title": f"Official template styles verified ({len(found_cp)}/{len(req_styles)} CP_* styles)",
+                "detail": f"Detected styles: {', '.join(found_cp[:4])}.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    full_text = "\n".join(paragraphs)
+    table_captions = [int(n) for n in re.findall(r"\b(?:Table|Tabel)\s+(\d+)", full_text, re.I)]
+    unique_table_nums = sorted(set(table_captions))
+
+    if not is_pdf:
+        actual_tables_count = len(doc.tables)
+        if actual_tables_count != len(unique_table_nums):
+            issues.append({
+                "id": "layout_tables_mismatch",
+                "category": "layout",
+                "severity": "critical",
+                "title": f"Table caption mismatch: {actual_tables_count} tables found vs. {len(unique_table_nums)} captions",
+                "detail": f"Detected caption indices: {unique_table_nums if unique_table_nums else 'none'}.",
+                "suggestion_en": "Please ensure every table has a properly numbered caption (Table 1, Table 2, etc.) matching the actual tables in the document.",
+                "suggestion_id": "Mohon pastikan setiap tabel memiliki judul/keterangan bernomor urut (Tabel 1, Tabel 2, dst.) sesuai jumlah tabel di dokumen."
+            })
+        elif unique_table_nums and unique_table_nums != list(range(1, len(unique_table_nums) + 1)):
+            issues.append({
+                "id": "layout_tables_seq",
+                "category": "layout",
+                "severity": "warning",
+                "title": f"Non-sequential table numbering: {unique_table_nums}",
+                "detail": "Table captions must be numbered consecutively starting from Table 1.",
+                "suggestion_en": "Please fix the sequential numbering of tables in the manuscript.",
+                "suggestion_id": "Mohon perbaiki urutan penomoran tabel di dalam naskah."
+            })
+        else:
+            issues.append({
+                "id": "layout_tables_ok",
+                "category": "layout",
+                "severity": "passed",
+                "title": f"Tables and captions synchronized ({actual_tables_count} detected)",
+                "detail": "All embedded tables have matching sequential captions.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+        if preset.get("check_table_horizontal_borders") and actual_tables_count > 0:
+            tables_with_vert = [idx + 1 for idx, t in enumerate(doc.tables) if _has_vertical_table_borders(t)]
+            if tables_with_vert:
+                issues.append({
+                    "id": "layout_table_borders",
+                    "category": "layout",
+                    "severity": "warning",
+                    "title": f"Vertical borders detected in Table(s) {tables_with_vert}",
+                    "detail": "Journal guidelines permit horizontal top and bottom borders only (no vertical cell lines).",
+                    "suggestion_en": f"Please format Table(s) {tables_with_vert} using horizontal top and bottom borders only, removing all vertical borders.",
+                    "suggestion_id": f"Mohon format Tabel {tables_with_vert} agar hanya menggunakan garis horizontal atas dan bawah tanpa garis vertikal."
+                })
+    else:
+        if unique_table_nums and unique_table_nums != list(range(1, len(unique_table_nums) + 1)):
+            issues.append({
+                "id": "layout_tables_seq",
+                "category": "layout",
+                "severity": "warning",
+                "title": f"Non-sequential table numbering in PDF: {unique_table_nums}",
+                "detail": "Table captions must be numbered consecutively starting from Table 1.",
+                "suggestion_en": "Please fix the sequential numbering of tables in the manuscript.",
+                "suggestion_id": "Mohon perbaiki urutan penomoran tabel di dalam naskah."
+            })
+        else:
+            issues.append({
+                "id": "layout_tables_ok",
+                "category": "layout",
+                "severity": "passed",
+                "title": f"PDF table captions verified ({len(unique_table_nums)} detected)",
+                "detail": "Sequential table caption indices confirmed.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    # Figure Captions Check
+    fig_captions = sorted(set(int(n) for n in re.findall(r"\b(?:Figure|Fig\.|Gambar)\s+(\d+)", full_text, re.I)))
+    if fig_captions and fig_captions != list(range(1, len(fig_captions) + 1)):
+        issues.append({
+            "id": "layout_figs_seq",
+            "category": "layout",
+            "severity": "warning",
+            "title": f"Non-sequential figure numbering: {fig_captions}",
+            "detail": "Figure captions contain skipped or out-of-order numbers.",
+            "suggestion_en": "Please ensure all figures are numbered sequentially (Figure 1, Figure 2, etc.).",
+            "suggestion_id": "Mohon pastikan seluruh gambar diberi nomor urut secara berurutan (Gambar 1, Gambar 2, dst.)."
+        })
+    else:
+        issues.append({
+            "id": "layout_figs_ok",
+            "category": "layout",
+            "severity": "passed",
+            "title": f"Figure captions verified ({len(fig_captions)} detected)",
+            "detail": "No numbering gaps detected across figure captions.",
+            "suggestion_en": "",
+            "suggestion_id": ""
+        })
+
+    # In-text sequential citation order check for Tables & Figures
+    if preset.get("check_citation_order"):
+        body_only_text = "\n".join(paragraphs[:ref_start_idx])
+        first_seen_tables = []
+        for m in re.finditer(r"\b(?:Table|Tabel)\s+(\d+)", body_only_text, re.I):
+            num = int(m.group(1))
+            if num not in first_seen_tables:
+                first_seen_tables.append(num)
+
+        first_seen_figs = []
+        for m in re.finditer(r"\b(?:Figure|Fig\.|Gambar)\s+(\d+)", body_only_text, re.I):
+            num = int(m.group(1))
+            if num not in first_seen_figs:
+                first_seen_figs.append(num)
+
+        out_of_order = []
+        if first_seen_tables and first_seen_tables != sorted(first_seen_tables):
+            out_of_order.append(f"Tables cited as {first_seen_tables}")
+        if first_seen_figs and first_seen_figs != sorted(first_seen_figs):
+            out_of_order.append(f"Figures cited as {first_seen_figs}")
+
+        if out_of_order:
+            issues.append({
+                "id": "layout_cited_order",
+                "category": "layout",
+                "severity": "warning",
+                "title": f"Tables/Figures not cited in sequential order ({'; '.join(out_of_order)})",
+                "detail": "All figures and tables must be cited in strict numerical sequence upon first mention in the text.",
+                "suggestion_en": "Please ensure all tables and figures are cited in strict numerical order (1, 2, 3...) within the main text.",
+                "suggestion_id": "Mohon pastikan seluruh tabel dan gambar dirujuk secara berurutan (1, 2, 3...) di dalam teks."
+            })
+        elif first_seen_tables or first_seen_figs:
+            issues.append({
+                "id": "layout_cited_order_ok",
+                "category": "layout",
+                "severity": "passed",
+                "title": "All tables and figures cited in strict sequential order",
+                "detail": f"Order verified — Tables: {first_seen_tables or 'none'}, Figures: {first_seen_figs or 'none'}.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    # Page Size (A4) & Typography Check
+    width_mm = parsed["width_mm"]
+    height_mm = parsed["height_mm"]
+    is_a4 = (205 <= width_mm <= 215) and (290 <= height_mm <= 302)
+
+    if is_pdf:
+        if not is_a4:
+            issues.append({
+                "id": "layout_page_a4",
+                "category": "layout",
+                "severity": "warning",
+                "title": f"Non-A4 PDF page dimensions detected ({width_mm} × {height_mm} mm)",
+                "detail": "Standard ISO A4 (210 × 297 mm) is required.",
+                "suggestion_en": "Please export the manuscript using standard A4 page dimensions (210 x 297 mm).",
+                "suggestion_id": "Mohon ekspor naskah dengan ukuran halaman standar A4 (210 x 297 mm)."
+            })
+        else:
+            issues.append({
+                "id": "layout_page_ok",
+                "category": "layout",
+                "severity": "passed",
+                "title": f"A4 PDF page geometry verified ({width_mm} × {height_mm} mm)",
+                "detail": "Document dimensions conform to ISO A4 standards.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+    else:
+        fonts_used = Counter()
+        sizes_used = Counter()
+        for p in doc.paragraphs[:80]:
+            for run in p.runs:
+                if run.font.name:
+                    fonts_used[run.font.name] += len(run.text)
+                if run.font.size:
+                    sizes_used[round(run.font.size.pt, 1)] += len(run.text)
+
+        dominant_font = fonts_used.most_common(1)[0][0] if fonts_used else "Default Template Style"
+        dominant_size = sizes_used.most_common(1)[0][0] if sizes_used else None
+
+        req_font = preset.get("required_font")
+        req_size = preset.get("required_font_size_pt")
+        typo_mismatch = []
+        if req_font and fonts_used and dominant_font != req_font:
+            typo_mismatch.append(f"font is {dominant_font} (expected {req_font})")
+        if req_size and dominant_size and dominant_size != req_size:
+            typo_mismatch.append(f"size is {dominant_size} pt (expected {req_size} pt)")
+
+        if not is_a4 or typo_mismatch:
+            detail_parts = [f"Page: {width_mm} × {height_mm} mm"]
+            if typo_mismatch:
+                detail_parts.append("Typography: " + ", ".join(typo_mismatch))
+            issues.append({
+                "id": "layout_page_a4",
+                "category": "layout",
+                "severity": "warning",
+                "title": "Page geometry or typography deviates from template",
+                "detail": " • ".join(detail_parts) + ". Standard A4 (210 × 297 mm) required.",
+                "suggestion_en": f"Please verify page size is A4 (210 x 297 mm) and main text uses {req_font or 'Times New Roman'} {req_size or 11} pt single-spaced.",
+                "suggestion_id": "Mohon pastikan ukuran kertas A4 (210 x 297 mm) dan teks utama menggunakan Times New Roman 11 pt spasi tunggal."
+            })
+        else:
+            issues.append({
+                "id": "layout_page_ok",
+                "category": "layout",
+                "severity": "passed",
+                "title": f"A4 page geometry & typography verified ({dominant_font}{f' {dominant_size}pt' if dominant_size else ''})",
+                "detail": f"Dimensions: {width_mm} × {height_mm} mm.",
+                "suggestion_en": "",
+                "suggestion_id": ""
+            })
+
+    # =========================================================
+    # BLOCK 4: BIBLIOGRAPHY & CITATION INTEGRITY
+    # =========================================================
+    body_part = paragraphs[:ref_start_idx]
+    ref_part = paragraphs[ref_start_idx:] if ref_start_idx < len(paragraphs) else []
+
+    if is_pdf and ref_part:
+        merged_refs = []
+        for line in ref_part:
+            is_new_entry = bool(re.match(r"^(\[\d+\]|[A-Z][a-zA-Z\-]+,\s*[A-Z])", line))
+            if is_new_entry or not merged_refs:
+                merged_refs.append(line)
+            else:
+                merged_refs[-1] += " " + line
+        ref_part = merged_refs
+
+    citation_issues = check_citations(body_part, ref_part, preset)
+    issues.extend(citation_issues)
+
+    # =========================================================
+    # COMPUTE READINESS INDEX (0–100%) ACROSS 4 PILLARS
+    # =========================================================
+    categories = ["metadata", "structure", "layout", "citations"]
+    category_scores = {}
+
+    for cat in categories:
+        cat_items = [i for i in issues if i["category"] == cat]
+        if not cat_items:
+            category_scores[cat] = 100
+            continue
+        score = 100
+        for item in cat_items:
+            if item["severity"] == "critical":
+                score -= 26
+            elif item["severity"] == "warning":
+                score -= 11
+        category_scores[cat] = max(15, min(100, score))
+
+    readiness_score = round(sum(category_scores.values()) / len(categories))
+
+    if readiness_score >= 88:
+        suggested_decision = "Accept"
+    elif readiness_score >= 65:
+        suggested_decision = "Minor Revision"
+    else:
+        suggested_decision = "Major Revision"
+
+    return {
+        "title": title[:300],
+        "author_name": author_line[:200],
+        "author_email": author_email,
+        "preset_id": preset_id,
+        "readiness_score": readiness_score,
+        "category_scores": category_scores,
+        "issues": issues,
+        "decision": suggested_decision,
+    }
