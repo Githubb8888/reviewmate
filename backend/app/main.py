@@ -129,3 +129,29 @@ def delete_manuscript(manuscript_id: int, db: Session = Depends(get_db)):
     db.delete(manuscript)
     db.commit()
     return {"deleted": True}
+
+class NormalizeApiPrefixMiddleware:
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            raw_path = scope.get("raw_path", b"").decode("utf-8", errors="ignore")
+            if path in ("/api/index", "/index") and raw_path:
+                path = raw_path.split("?")[0]
+            scope["root_path"] = ""
+            if path and not path.startswith("/api/") and path != "/api":
+                path = "/api" + (path if path.startswith("/") else "/" + path)
+            scope["path"] = path
+        await self.asgi_app(scope, receive, send)
+
+
+app.add_middleware(NormalizeApiPrefixMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
