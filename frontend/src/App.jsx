@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import {
   fetchPresets,
+  createPreset,
+  deletePreset,
   fetchCslStyles,
   fetchCslPreview,
   auditManuscript,
@@ -25,8 +27,9 @@ export default function App() {
     },
   ]);
   const [cslStyles, setCslStyles] = useState([]);
-  // Единый выбор: "preset:<id>" или "csl:<filename>"
-  const [selectedStandard, setSelectedStandard] = useState("preset:jurnal_pencerahan");
+  const [auditMode, setAuditMode] = useState("journal"); // "journal" | "csl"
+  const [selectedPresetId, setSelectedPresetId] = useState("upi_ijost");
+  const [selectedCslFile, setSelectedCslFile] = useState("");
   const [cslExample, setCslExample] = useState("");
   const [manuscripts, setManuscripts] = useState([]);
   const [activeManuscript, setActiveManuscript] = useState(null);
@@ -49,7 +52,12 @@ export default function App() {
 
   useEffect(() => {
     fetchPresets().then(setPresets).catch(() => {});
-    fetchCslStyles().then(setCslStyles).catch(() => {});
+    fetchCslStyles()
+      .then((styles) => {
+        setCslStyles(styles);
+        if (styles.length > 0) setSelectedCslFile(styles[0].filename);
+      })
+      .catch(() => {});
     fetchManuscripts()
       .then((list) => {
         setManuscripts(list);
@@ -59,21 +67,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!selectedStandard.startsWith("csl:")) {
+    if (auditMode !== "csl" || !selectedCslFile) {
       setCslExample("");
       return;
     }
-    const filename = selectedStandard.slice(4);
-    fetchCslPreview(filename)
+    fetchCslPreview(selectedCslFile)
       .then((data) => setCslExample(data.example || ""))
       .catch(() => setCslExample(""));
-  }, [selectedStandard]);
+  }, [auditMode, selectedCslFile]);
+
+  const handleCreatePreset = async (payload) => {
+    const created = await createPreset(payload);
+    const updatedList = await fetchPresets();
+    setPresets(updatedList);
+    setSelectedPresetId(created.id);
+    alert(`Journal "${created.name}" saved to Neon Cloud PostgreSQL.`);
+  };
+
+  const handleDeletePreset = async (presetId) => {
+    if (!window.confirm("Delete this custom journal preset from Neon Cloud DB?")) return;
+    await deletePreset(presetId);
+    const updatedList = await fetchPresets();
+    setPresets(updatedList);
+    setSelectedPresetId(updatedList[0]?.id || "upi_ijost");
+  };
 
   const handleUpload = async (file) => {
     setLoading(true);
-    const isCsl = selectedStandard.startsWith("csl:");
-    const presetId = isCsl ? "apa_sinta" : selectedStandard.slice(7);
-    const cslFile = isCsl ? selectedStandard.slice(4) : "";
+    const isCsl = auditMode === "csl";
+    const presetId = isCsl ? "apa_sinta" : selectedPresetId;
+    const cslFile = isCsl ? selectedCslFile : "";
 
     try {
       const [updatedManuscript] = await Promise.all([
@@ -144,9 +167,15 @@ export default function App() {
         <UploadDropzone
           presets={presets}
           cslStyles={cslStyles}
-          selectedStandard={selectedStandard}
-          onStandardChange={setSelectedStandard}
+          auditMode={auditMode}
+          onAuditModeChange={setAuditMode}
+          selectedPresetId={selectedPresetId}
+          onPresetChange={setSelectedPresetId}
+          selectedCslFile={selectedCslFile}
+          onCslChange={setSelectedCslFile}
           cslExample={cslExample}
+          onCreatePreset={handleCreatePreset}
+          onDeletePreset={handleDeletePreset}
           onUpload={handleUpload}
           loading={loading}
           revisionTarget={revisionTarget}

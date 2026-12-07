@@ -77,8 +77,9 @@ def audit_docx(
     filename: str,
     preset_id: str,
     csl_file: str | None = None,
+    custom_preset: dict | None = None,
 ) -> dict:
-    preset = dict(get_preset(preset_id))
+    preset = dict(custom_preset if custom_preset else get_preset(preset_id))
     if csl_file:
         preset["csl_file"] = csl_file
     parsed = _extract_document_data(content, filename)
@@ -110,7 +111,17 @@ def audit_docx(
     max_title_words = preset.get("title_max_words", 20)
     require_all_caps = preset.get("title_require_all_caps", False)
 
-    if len(title_words) < 4 or len(title_words) > max_title_words:
+    if len(title_words) < 4:
+        issues.append({
+            "id": "meta_title_len",
+            "category": "metadata",
+            "severity": "warning",
+            "title": f"Title word count ({len(title_words)} words) is too short (recommended 5–{max_title_words} words)",
+            "detail": f"Academic titles should clearly describe the study scope within 5–{max_title_words} words.",
+            "suggestion_en": f"Please expand the manuscript title to be descriptive while staying within {max_title_words} words.",
+            "suggestion_id": f"Mohon perjelas judul artikel agar lebih deskriptif namun tetap di bawah {max_title_words} kata."
+        })
+    elif len(title_words) > max_title_words:
         issues.append({
             "id": "meta_title_len",
             "category": "metadata",
@@ -119,36 +130,6 @@ def audit_docx(
             "detail": f"Journal guidelines specify a concise title of up to {max_title_words} words.",
             "suggestion_en": f"Please revise the manuscript title to be concise and within the maximum limit of {max_title_words} words.",
             "suggestion_id": f"Mohon ringkas judul artikel agar tidak melebihi batas maksimal {max_title_words} kata."
-        })
-    elif require_all_caps and not title.isupper():
-        issues.append({
-            "id": "meta_title_caps",
-            "category": "metadata",
-            "severity": "warning",
-            "title": "Manuscript title must be formatted in ALL CAPS",
-            "detail": "Jurnal Pencerahan requires the primary title in Times New Roman 11 pt, Bold, ALL CAPS, centered.",
-            "suggestion_en": "Please format the main manuscript title in ALL CAPS (Bold, centered) as required by the journal template.",
-            "suggestion_id": "Mohon ubah format judul utama artikel menjadi HURUF KAPITAL SEMUA (Bold, rata tengah) sesuai template."
-        })
-    elif not require_all_caps and title.isupper() and len(title) > 15:
-        issues.append({
-            "id": "meta_title_caps",
-            "category": "metadata",
-            "severity": "warning",
-            "title": "Manuscript title is formatted in ALL CAPS",
-            "detail": "Editorial guidelines prefer Title Case capitalization rather than full uppercase.",
-            "suggestion_en": "Please format the title using Title Case rather than ALL CAPS.",
-            "suggestion_id": "Mohon ubah format penulisan judul dari huruf kapital semua menjadi Title Case."
-        })
-    else:
-        issues.append({
-            "id": "meta_title_ok",
-            "category": "metadata",
-            "severity": "passed",
-            "title": f"Manuscript title meets length & case rules ({len(title_words)}/{max_title_words} words)",
-            "detail": "Capitalization and word count comply with template specifications.",
-            "suggestion_en": "",
-            "suggestion_id": ""
         })
 
     # 2. Author Byline Check (No academic degrees/titles)

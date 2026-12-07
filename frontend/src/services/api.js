@@ -6,6 +6,27 @@ export async function fetchPresets() {
   return res.json();
 }
 
+export async function createPreset(payload) {
+  const res = await fetch(`${API_BASE}/presets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to save custom journal rules");
+  }
+  return res.json();
+}
+
+export async function deletePreset(presetId) {
+  const res = await fetch(`${API_BASE}/presets/${encodeURIComponent(presetId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("Failed to delete custom journal");
+  return res.json();
+}
+
 export async function fetchCslStyles() {
   const res = await fetch(`${API_BASE}/csl-styles`);
   if (!res.ok) throw new Error("Failed to load CSL styles");
