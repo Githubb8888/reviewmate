@@ -33,7 +33,7 @@ PRESETS = {
             ("method", ["method", "methodology", "metode", "metode penelitian"]),
             ("results", ["results and discussion", "result and discussion", "hasil dan pembahasan"]),
             ("conclusion", ["conclusion", "conclusions", "kesimpulan", "simpulan"]),
-            ("references", ["references", "daftar pustaka"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "apa_sinta": {
@@ -56,7 +56,7 @@ PRESETS = {
             ("method", ["method", "methodology", "materials and methods"]),
             ("results", ["results", "result and discussion", "results and discussion", "findings"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references", "bibliography"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_ijost": {
@@ -368,7 +368,7 @@ PRESETS = {
             ("method", ["method", "methodology", "proposed method", "system architecture"]),
             ("results", ["results", "evaluation", "experiments", "results and discussion"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "springer_lncs": {
@@ -391,7 +391,7 @@ PRESETS = {
             ("method", ["method", "methodology", "approach", "proposed approach"]),
             ("results", ["results", "evaluation", "experimental results", "discussion"]),
             ("conclusion", ["conclusion", "conclusions", "conclusion and future work"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "elsevier_sd": {
@@ -414,7 +414,7 @@ PRESETS = {
             ("method", ["materials and methods", "methodology", "method"]),
             ("results", ["results and discussion", "results"]),
             ("conclusion", ["conclusions", "conclusion"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "acm_sig": {
@@ -437,7 +437,7 @@ PRESETS = {
             ("method", ["methodology", "method", "system design", "approach"]),
             ("results", ["evaluation", "results", "experiments"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "mdpi_open": {
@@ -460,7 +460,7 @@ PRESETS = {
             ("method", ["materials and methods", "methodology", "methods"]),
             ("results", ["results", "results and discussion"]),
             ("conclusion", ["conclusions", "conclusion"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "harvard_mgmt": {
@@ -483,7 +483,7 @@ PRESETS = {
             ("method", ["research method", "methodology", "method"]),
             ("results", ["findings and discussion", "results and discussion", "results"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references", "reference list"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
 }
