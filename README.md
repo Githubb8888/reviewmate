@@ -3,8 +3,6 @@
 **Author:** Huseyn Bozorov  
 **University:** Universitas Pendidikan Indonesia (UPI) — Computer Science  
 **Live Website:** [https://reviewmate-site.vercel.app](https://reviewmate-site.vercel.app)  
-**Live Backend API:** [https://reviewmate-phi.vercel.app/docs](https://reviewmate-phi.vercel.app/docs)  
-
 ---
 
 ## Hi! What is ReviewMate?
