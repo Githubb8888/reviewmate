@@ -84,7 +84,7 @@ PRESETS = {
             ("method", ["method", "methods", "experimental method", "materials and methods"]),
             ("results", ["results and discussion", "results", "discussion"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_ijomr": {
@@ -111,7 +111,7 @@ PRESETS = {
             ("method", ["method", "methods", "methodology"]),
             ("results", ["results and discussion", "results"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_jik": {
@@ -134,7 +134,7 @@ PRESETS = {
             ("method", ["method", "methodology", "metode", "metode penelitian"]),
             ("results", ["results", "hasil", "hasil dan pembahasan", "results and discussion"]),
             ("conclusion", ["conclusion", "kesimpulan", "simpulan"]),
-            ("references", ["references", "daftar pustaka"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_jpki": {
@@ -160,7 +160,7 @@ PRESETS = {
             ("method", ["methods", "method", "materials and methods"]),
             ("results", ["results", "result", "discussion", "results and discussion"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_coelite": {
@@ -186,7 +186,7 @@ PRESETS = {
             ("method", ["material and methods", "materials and methods", "methods", "method"]),
             ("results", ["results", "discussion", "results and discussion"]),
             ("conclusion", ["conclusions", "conclusion"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_telnect": {
@@ -213,7 +213,7 @@ PRESETS = {
             ("method", ["materials and methods", "method", "metode", "metode penelitian"]),
             ("results", ["results and discussion", "results", "hasil dan pembahasan"]),
             ("conclusion", ["conclusion", "conclusions", "kesimpulan"]),
-            ("references", ["references", "daftar pustaka"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_jmai": {
@@ -240,7 +240,7 @@ PRESETS = {
             ("method", ["method", "methods", "materials and methods"]),
             ("results", ["results", "discussion", "results and discussion"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_ajse": {
@@ -266,7 +266,7 @@ PRESETS = {
             ("method", ["material and methods", "materials and methods", "method"]),
             ("results", ["results", "discussion", "results and discussion"]),
             ("conclusion", ["conclusions", "conclusion"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_ijal": {
@@ -293,7 +293,7 @@ PRESETS = {
             ("method", ["method", "methods", "methodology"]),
             ("results", ["findings", "discussion", "findings and discussion", "results"]),
             ("conclusion", ["conclusion", "conclusions"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_ijert": {
@@ -319,7 +319,7 @@ PRESETS = {
             ("method", ["material and methods", "materials and methods", "method"]),
             ("results", ["results", "discussion", "results and discussion"]),
             ("conclusion", ["conclusions", "conclusion"]),
-            ("references", ["references"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "upi_ijdb": {
@@ -345,7 +345,7 @@ PRESETS = {
             ("method", ["material and methods", "method", "metode penelitian", "metode"]),
             ("results", ["results", "discussion", "hasil dan pembahasan"]),
             ("conclusion", ["conclusions", "conclusion", "kesimpulan"]),
-            ("references", ["references", "daftar pustaka"]),
+            ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
     "ieee_trans": {
