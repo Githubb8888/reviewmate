@@ -17,12 +17,12 @@ import HistoryTable from "./components/HistoryTable";
 
 export default function App() {
   const [dbStatus, setDbStatus] = useState("checking"); // "checking" | "online" | "offline"
-  const [auth, setAuth] = useState(() => {
-    const saved = localStorage.getItem("rm_auth");
+  const [editor, setEditor] = useState(() => {
+    const saved = localStorage.getItem("rm_editor");
     return saved ? JSON.parse(saved) : null;
   });
-  const [loginForm, setLoginForm] = useState({ username: "editor", password: "" });
-  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginForm, setLoginForm] = useState({ username: "", password: "" });
+  const [loginLoading, setLoginLoading] = useState(false);
 
   const [banner, setBanner] = useState(null); // { type: "success" | "error", text: string }
   const [presets, setPresets] = useState([
@@ -42,7 +42,7 @@ export default function App() {
   const [manuscripts, setManuscripts] = useState([]);
   const [page, setPage] = useState(1);
   const [totalManuscripts, setTotalManuscripts] = useState(0);
-  const [listLoading, setListLoading] = useState(true);
+  const [listLoading, setListLoading] = useState(false);
 
   const [activeManuscript, setActiveManuscript] = useState(null);
   const [selectedIssueIds, setSelectedIssueIds] = useState([]);
@@ -74,28 +74,31 @@ export default function App() {
       setManuscripts(items);
       setTotalManuscripts(total);
       setPage(targetPage);
-      if (items.length > 0 && !activeManuscript) {
-        selectManuscriptWithDefaults(items[0]);
+      if (items.length > 0) {
+        setActiveManuscript((prev) => prev || items[0]);
       }
     } catch (err) {
       notify("error", err.message);
     } finally {
       setListLoading(false);
     }
-  }, [activeManuscript]);
+  }, []);
 
   useEffect(() => {
     checkHealth()
       .then(() => setDbStatus("online"))
       .catch(() => setDbStatus("offline"));
-
-    fetchPresets().then(setPresets).catch(() => {});
-    fetchCslStyles().then(setCslStyles).catch(() => {});
-    loadRegistry(1);
   }, []);
 
   useEffect(() => {
-    if (!selectedStandard.startsWith("csl:")) {
+    if (!editor) return;
+    fetchPresets().then(setPresets).catch(() => {});
+    fetchCslStyles().then(setCslStyles).catch(() => {});
+    loadRegistry(1);
+  }, [editor, loadRegistry]);
+
+  useEffect(() => {
+    if (!editor || !selectedStandard.startsWith("csl:")) {
       setCslExample("");
       return;
     }
@@ -103,28 +106,33 @@ export default function App() {
     fetchCslPreview(filename)
       .then((data) => setCslExample(data.example || ""))
       .catch(() => setCslExample(""));
-  }, [selectedStandard]);
+  }, [editor, selectedStandard]);
 
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
+    setLoginLoading(true);
     try {
       const data = await loginUser(loginForm.username, loginForm.password);
       localStorage.setItem("rm_token", data.access_token);
-      localStorage.setItem("rm_auth", JSON.stringify({ username: data.username, role: data.role }));
-      setAuth({ username: data.username, role: data.role });
-      setShowLoginModal(false);
-      setLoginForm({ username: "editor", password: "" });
-      notify("success", `Signed in as ${data.username} (${data.role.toUpperCase()})`);
+      const info = { username: data.username, role: "editor" };
+      localStorage.setItem("rm_editor", JSON.stringify(info));
+      setEditor(info);
+      setLoginForm({ username: "", password: "" });
+      notify("success", `Signed in as editor: ${data.username}`);
     } catch (err) {
       notify("error", err.message);
+    } finally {
+      setLoginLoading(false);
     }
   };
 
   const handleLogout = () => {
     localStorage.removeItem("rm_token");
-    localStorage.removeItem("rm_auth");
-    setAuth(null);
-    notify("success", "Signed out from RBAC session.");
+    localStorage.removeItem("rm_editor");
+    setEditor(null);
+    setManuscripts([]);
+    setActiveManuscript(null);
+    notify("success", "Signed out.");
   };
 
   const handleUpload = async (file) => {
@@ -197,7 +205,7 @@ export default function App() {
               Review<span>Mate</span>
             </h1>
             <div className="topbar-sub">
-              Editorial Manuscript Preflight & Academic Compliance Suite
+              Editorial Manuscript Preflight Suite • Editors Only
             </div>
           </div>
         </div>
@@ -228,7 +236,7 @@ export default function App() {
               : "Checking Database..."}
           </div>
 
-          {auth ? (
+          {editor && (
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <span
                 style={{
@@ -240,20 +248,16 @@ export default function App() {
                   color: "#f8e3b4",
                 }}
               >
-                {auth.username} • {auth.role.toUpperCase()}
+                Editor: {editor.username}
               </span>
-              <button className="btn btn-secondary" onClick={handleLogout} style={{ padding: "6px 10px", fontSize: "12px" }}>
+              <button
+                className="btn btn-secondary"
+                onClick={handleLogout}
+                style={{ padding: "6px 10px", fontSize: "12px" }}
+              >
                 Logout
               </button>
             </div>
-          ) : (
-            <button
-              className="btn btn-secondary"
-              onClick={() => setShowLoginModal((prev) => !prev)}
-              style={{ padding: "6px 12px", fontSize: "12.5px" }}
-            >
-              RBAC Login (Editor / Author)
-            </button>
           )}
         </div>
       </header>
@@ -285,112 +289,130 @@ export default function App() {
           </div>
         )}
 
-        {showLoginModal && (
-          <form
-            onSubmit={handleLoginSubmit}
-            className="card"
-            style={{
-              marginBottom: "16px",
-              display: "flex",
-              gap: "10px",
-              alignItems: "center",
-              flexWrap: "wrap",
-              background: "#faf8f3",
-            }}
+        {!editor ? (
+          <div
+            className="card card-accent-top"
+            style={{ maxWidth: "440px", margin: "48px auto", padding: "28px" }}
           >
-            <strong style={{ fontSize: "13.5px", color: "var(--forest)" }}>Role Sign-In:</strong>
-            <select
-              value={loginForm.username}
-              onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
-              style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid #ccc" }}
-            >
-              <option value="editor">editor (Full Editorial Access)</option>
-              <option value="author">author (Read-Only Verdict / Upload)</option>
-            </select>
-            <input
-              type="password"
-              required
-              placeholder="Password (editor123 / author123)"
-              value={loginForm.password}
-              onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-              style={{ padding: "7px 10px", borderRadius: "6px", border: "1px solid #ccc", minWidth: "220px" }}
-            />
-            <button type="submit" className="btn btn-primary" style={{ padding: "7px 14px" }}>
-              Sign In
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={() => setShowLoginModal(false)} style={{ padding: "7px 12px" }}>
-              Cancel
-            </button>
-          </form>
-        )}
+            <h2 style={{ fontSize: "20px", marginBottom: "6px", color: "var(--forest)" }}>
+              Editor Sign-In
+            </h2>
+            <p style={{ fontSize: "13.5px", color: "var(--muted)", marginBottom: "18px" }}>
+              Access is restricted to authorized editorial staff. Enter your editor name and password.
+            </p>
 
-        <UploadDropzone
-          presets={presets}
-          cslStyles={cslStyles}
-          selectedStandard={selectedStandard}
-          onStandardChange={setSelectedStandard}
-          cslExample={cslExample}
-          onUpload={handleUpload}
-          loading={loading}
-          revisionTarget={revisionTarget}
-          onClearRevisionTarget={() => setRevisionTarget(null)}
-        />
+            <form onSubmit={handleLoginSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "4px" }}>
+                  Editor Username
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  placeholder="Enter editor username"
+                  value={loginForm.username}
+                  onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
+                  style={{ width: "100%", padding: "9px 11px", borderRadius: "7px", border: "1px solid #cbd5e1" }}
+                />
+              </div>
 
-        {activeManuscript && (
-          <div className="split-grid">
-            <AuditReport
-              manuscript={activeManuscript}
-              selectedIssueIds={selectedIssueIds}
-              onToggleIssue={handleToggleIssue}
-            />
-            <EmailComposer
-              manuscript={activeManuscript}
-              selectedIssueIds={selectedIssueIds}
-              onSaveDecision={handleSaveDecision}
-            />
-          </div>
-        )}
+              <div>
+                <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "4px" }}>
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="Enter password"
+                  value={loginForm.password}
+                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                  style={{ width: "100%", padding: "9px 11px", borderRadius: "7px", border: "1px solid #cbd5e1" }}
+                />
+              </div>
 
-        {listLoading ? (
-          <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "24px" }}>
-            Loading manuscript registry...
-          </div>
-        ) : manuscripts.length === 0 ? (
-          <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "28px" }}>
-            No manuscripts audited yet. Upload a .docx or .pdf file above to start Round 1.
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={loginLoading}
+                style={{ width: "100%", padding: "10px", marginTop: "4px", fontWeight: 700 }}
+              >
+                {loginLoading ? "Signing in..." : "Sign In as Editor"}
+              </button>
+            </form>
           </div>
         ) : (
           <>
-            <HistoryTable
-              manuscripts={manuscripts}
-              activeId={activeManuscript?.id}
-              onSelect={selectManuscriptWithDefaults}
-              onUploadNewRound={(m) => {
-                setRevisionTarget(m);
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              onDelete={handleDelete}
+            <UploadDropzone
+              presets={presets}
+              cslStyles={cslStyles}
+              selectedStandard={selectedStandard}
+              onStandardChange={setSelectedStandard}
+              cslExample={cslExample}
+              onUpload={handleUpload}
+              loading={loading}
+              revisionTarget={revisionTarget}
+              onClearRevisionTarget={() => setRevisionTarget(null)}
             />
-            {totalPages > 1 && (
-              <div style={{ display: "flex", justifyContent: "center", gap: "10px", marginTop: "12px", alignItems: "center" }}>
-                <button
-                  className="btn btn-secondary"
-                  disabled={page <= 1}
-                  onClick={() => loadRegistry(page - 1)}
-                >
-                  Previous
-                </button>
-                <span style={{ fontSize: "13px", fontWeight: 600 }}>
-                  Page {page} of {totalPages} ({totalManuscripts} records)
-                </span>
-                <button
-                  className="btn btn-secondary"
-                  disabled={page >= totalPages}
-                  onClick={() => loadRegistry(page + 1)}
-                >
-                  Next
-                </button>
+
+            {activeManuscript && (
+              <div className="split-grid">
+                <AuditReport
+                  manuscript={activeManuscript}
+                  selectedIssueIds={selectedIssueIds}
+                  onToggleIssue={handleToggleIssue}
+                />
+                <EmailComposer
+                  manuscript={activeManuscript}
+                  selectedIssueIds={selectedIssueIds}
+                  onSaveDecision={handleSaveDecision}
+                />
               </div>
+            )}
+
+            {listLoading ? (
+              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "24px" }}>
+                Loading manuscript registry...
+              </div>
+            ) : manuscripts.length === 0 ? (
+              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "28px" }}>
+                No manuscripts audited yet. Upload a .docx or .pdf file above to start Round 1.
+              </div>
+            ) : (
+              <>
+                <HistoryTable
+                  manuscripts={manuscripts}
+                  activeId={activeManuscript?.id}
+                  onSelect={selectManuscriptWithDefaults}
+                  onUploadNewRound={(m) => {
+                    setRevisionTarget(m);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  onDelete={handleDelete}
+                />
+                {totalPages > 1 && (
+                  <div style={{ display: "flex", justifyContent: "center", gap: "10px", marginTop: "12px", alignItems: "center" }}>
+                    <button
+                      className="btn btn-secondary"
+                      disabled={page <= 1}
+                      onClick={() => loadRegistry(page - 1)}
+                    >
+                      Previous
+                    </button>
+                    <span style={{ fontSize: "13px", fontWeight: 600 }}>
+                      Page {page} of {totalPages} ({totalManuscripts} records)
+                    </span>
+                    <button
+                      className="btn btn-secondary"
+                      disabled={page >= totalPages}
+                      onClick={() => loadRegistry(page + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}

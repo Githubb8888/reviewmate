@@ -3,7 +3,7 @@ import hmac
 import os
 import re
 from urllib.parse import parse_qs, urlencode
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Header, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,13 +22,33 @@ from app.services.citation_checker import (
 
 Base.metadata.create_all(bind=engine)
 
-AUTH_SECRET = os.getenv("AUTH_SECRET", "reviewmate-change-this-secret-in-env")
+AUTH_SECRET = os.getenv("AUTH_SECRET", "reviewmate-editor-secret-change-in-env")
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024
 
-app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.2.2")
+app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.3.0")
 
 
-def _hash_password(password: str, salt: str = "reviewmate_salt") -> str:
+def _get_configured_editors() -> Dict[str, str]:
+    """
+    Формат EDITOR_USERS в env: "dosen1:pass1,dosen2:pass2"
+    Если не задано — дефолтный аккаунт преподавателя editor / editor123.
+    """
+    raw = os.getenv("EDITOR_USERS", "").strip()
+    editors: Dict[str, str] = {}
+    if raw:
+        for pair in raw.split(","):
+            if ":" in pair:
+                uname, pwd = pair.split(":", 1)
+                uname = uname.strip()
+                pwd = pwd.strip()
+                if uname and pwd:
+                    editors[uname] = pwd
+    if not editors:
+        editors["editor"] = os.getenv("DEMO_EDITOR_PASS", "editor123")
+    return editors
+
+
+def _hash_password(password: str, salt: str = "reviewmate_editor_salt") -> str:
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
     return f"{salt}${digest.hex()}"
 
@@ -42,10 +62,10 @@ def _verify_password(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(actual_hex, expected_hex)
 
 
-def _issue_token(username: str, role: str) -> str:
-    payload = f"{username}:{role}"
+def _issue_token(username: str) -> str:
+    payload = f"{username}:editor"
     sig = hmac.new(AUTH_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{username}|{role}|{sig}"
+    return f"{username}|editor|{sig}"
 
 
 def _parse_token(token: str) -> Optional[dict]:
@@ -53,53 +73,42 @@ def _parse_token(token: str) -> Optional[dict]:
     if len(parts) != 3:
         return None
     username, role, sig = parts
-    if role not in ("editor", "author") or not username:
+    if role != "editor" or not username:
         return None
-    expected_sig = hmac.new(AUTH_SECRET.encode("utf-8"), f"{username}:{role}".encode("utf-8"), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(AUTH_SECRET.encode("utf-8"), f"{username}:editor".encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
         return None
-    return {"username": username, "role": role}
+    return {"username": username, "role": "editor"}
 
 
-def _seed_default_users(db: Session) -> None:
-    defaults = [
-        ("editor", os.getenv("DEMO_EDITOR_PASS", "editor123"), "editor"),
-        ("author", os.getenv("DEMO_AUTHOR_PASS", "author123"), "author"),
-    ]
-    for uname, pwd, role in defaults:
+def _sync_editors_to_db(db: Session) -> None:
+    configured = _get_configured_editors()
+    for uname, pwd in configured.items():
         existing = db.query(models.UserAccount).filter(models.UserAccount.username == uname).first()
+        new_hash = _hash_password(pwd)
         if not existing:
             db.add(
                 models.UserAccount(
                     username=uname,
-                    role=role,
-                    password_hash=_hash_password(pwd),
+                    role="editor",
+                    password_hash=new_hash,
                 )
             )
+        else:
+            existing.role = "editor"
+            if not _verify_password(pwd, existing.password_hash):
+                existing.password_hash = new_hash
     db.commit()
 
 
-def get_current_user(authorization: Optional[str] = Header(default=None)) -> dict:
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.removeprefix("Bearer ").strip()
-        user = _parse_token(token)
-        if not user:
-            raise HTTPException(status_code=401, detail="Invalid authentication token.")
-        return user
-    if os.getenv("STRICT_AUTH", "false").lower() == "true":
-        raise HTTPException(status_code=401, detail="Authentication token required.")
-    return {"username": "guest_editor", "role": "editor"}
-
-
-def require_role(allowed_roles: List[str]):
-    def _checker(user: dict = Depends(get_current_user)) -> dict:
-        if user.get("role") not in allowed_roles:
-            raise HTTPException(
-                status_code=403,
-                detail="Access denied for current user role.",
-            )
-        return user
-    return _checker
+def require_editor(authorization: Optional[str] = Header(default=None)) -> dict:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Editor login required.")
+    token = authorization.removeprefix("Bearer ").strip()
+    user = _parse_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired session token.")
+    return user
 
 
 def _sanitize_filename(raw_name: Optional[str]) -> str:
@@ -121,27 +130,28 @@ def _sanitize_csl_filename(csl_file: Optional[str]) -> Optional[str]:
 @app.post("/api/auth/login", response_model=schemas.TokenResponse)
 def login(payload: schemas.LoginRequest, db: Session = Depends(get_db)):
     try:
-        _seed_default_users(db)
-        user = db.query(models.UserAccount).filter(models.UserAccount.username == payload.username.strip()).first()
+        _sync_editors_to_db(db)
+        uname = payload.username.strip()
+        user = db.query(models.UserAccount).filter(models.UserAccount.username == uname).first()
         if not user or not _verify_password(payload.password, user.password_hash):
-            raise HTTPException(status_code=401, detail="Invalid credentials.")
-        token = _issue_token(user.username, user.role)
+            raise HTTPException(status_code=401, detail="Invalid editor username or password.")
+        token = _issue_token(user.username)
         return {
             "access_token": token,
             "token_type": "bearer",
             "username": user.username,
-            "role": user.role,
+            "role": "editor",
         }
     except HTTPException:
         raise
     except SQLAlchemyError:
         db.rollback()
-        raise HTTPException(status_code=503, detail="Database unavailable during authentication.")
+        raise HTTPException(status_code=503, detail="Database unavailable during sign-in.")
 
 
 @app.get("/api/auth/me")
-def get_me(user: dict = Depends(get_current_user)):
-    return user
+def get_me(editor: dict = Depends(require_editor)):
+    return editor
 
 
 @app.get("/api/health")
@@ -154,17 +164,20 @@ def health_check(db: Session = Depends(get_db)):
 
 
 @app.get("/api/presets")
-def list_presets():
+def list_presets(_editor: dict = Depends(require_editor)):
     return list(PRESETS.values())
 
 
 @app.get("/api/csl-styles")
-def get_csl_styles():
+def get_csl_styles(_editor: dict = Depends(require_editor)):
     return list_available_csl_styles()
 
 
 @app.get("/api/csl-preview")
-def preview_csl_style(filename: str = Query(..., min_length=1, max_length=255)):
+def preview_csl_style(
+    filename: str = Query(..., min_length=1, max_length=255),
+    _editor: dict = Depends(require_editor),
+):
     safe_name = _sanitize_csl_filename(filename)
     return {
         "filename": safe_name,
@@ -179,7 +192,7 @@ async def upload_and_audit(
     csl_file: str | None = Form(None),
     manuscript_id: int | None = Form(None),
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_role(["editor", "author"])),
+    _editor: dict = Depends(require_editor),
 ):
     safe_filename = _sanitize_filename(file.filename)
     if not safe_filename.lower().endswith((".docx", ".pdf")):
@@ -267,6 +280,7 @@ def get_manuscripts(
     page_size: int = Query(default=20, ge=1, le=100),
     include_rounds: bool = Query(default=True),
     db: Session = Depends(get_db),
+    _editor: dict = Depends(require_editor),
 ):
     try:
         total = db.query(models.Manuscript).count()
@@ -295,7 +309,7 @@ def update_manuscript_decision(
     manuscript_id: int,
     payload: schemas.DecisionUpdate,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_role(["editor"])),
+    _editor: dict = Depends(require_editor),
 ):
     manuscript = (
         db.query(models.Manuscript)
@@ -324,7 +338,7 @@ def update_manuscript_decision(
 def delete_manuscript(
     manuscript_id: int,
     db: Session = Depends(get_db),
-    _user: dict = Depends(require_role(["editor"])),
+    _editor: dict = Depends(require_editor),
 ):
     manuscript = (
         db.query(models.Manuscript)
