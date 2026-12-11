@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import {
   loginUser,
+  registerUser,
   checkHealth,
   fetchPresets,
   fetchCslStyles,
@@ -16,15 +17,16 @@ import EmailComposer from "./components/EmailComposer";
 import HistoryTable from "./components/HistoryTable";
 
 export default function App() {
-  const [dbStatus, setDbStatus] = useState("checking"); // "checking" | "online" | "offline"
+  const [dbStatus, setDbStatus] = useState("checking");
   const [editor, setEditor] = useState(() => {
     const saved = localStorage.getItem("rm_editor");
     return saved ? JSON.parse(saved) : null;
   });
-  const [loginForm, setLoginForm] = useState({ username: "", password: "" });
-  const [loginLoading, setLoginLoading] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [authForm, setAuthForm] = useState({ username: "", password: "" });
+  const [authLoading, setAuthLoading] = useState(false);
 
-  const [banner, setBanner] = useState(null); // { type: "success" | "error", text: string }
+  const [banner, setBanner] = useState(null);
   const [presets, setPresets] = useState([
     {
       id: "apa_sinta",
@@ -108,21 +110,30 @@ export default function App() {
       .catch(() => setCslExample(""));
   }, [editor, selectedStandard]);
 
-  const handleLoginSubmit = async (e) => {
+  const handleAuthSubmit = async (e) => {
     e.preventDefault();
-    setLoginLoading(true);
+    setAuthLoading(true);
     try {
-      const data = await loginUser(loginForm.username, loginForm.password);
+      const data =
+        authMode === "register"
+          ? await registerUser(authForm.username, authForm.password)
+          : await loginUser(authForm.username, authForm.password);
+
       localStorage.setItem("rm_token", data.access_token);
       const info = { username: data.username, role: "editor" };
       localStorage.setItem("rm_editor", JSON.stringify(info));
       setEditor(info);
-      setLoginForm({ username: "", password: "" });
-      notify("success", `Signed in as editor: ${data.username}`);
+      setAuthForm({ username: "", password: "" });
+      notify(
+        "success",
+        authMode === "register"
+          ? `Registered and signed in as editor: ${data.username}`
+          : `Signed in as editor: ${data.username}`
+      );
     } catch (err) {
       notify("error", err.message);
     } finally {
-      setLoginLoading(false);
+      setAuthLoading(false);
     }
   };
 
@@ -294,14 +305,35 @@ export default function App() {
             className="card card-accent-top"
             style={{ maxWidth: "440px", margin: "48px auto", padding: "28px" }}
           >
+            <div style={{ display: "flex", gap: "8px", marginBottom: "18px" }}>
+              <button
+                type="button"
+                className={authMode === "login" ? "btn btn-primary" : "btn btn-secondary"}
+                onClick={() => setAuthMode("login")}
+                style={{ flex: 1, padding: "8px" }}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                className={authMode === "register" ? "btn btn-primary" : "btn btn-secondary"}
+                onClick={() => setAuthMode("register")}
+                style={{ flex: 1, padding: "8px" }}
+              >
+                Register Editor
+              </button>
+            </div>
+
             <h2 style={{ fontSize: "20px", marginBottom: "6px", color: "var(--forest)" }}>
-              Editor Sign-In
+              {authMode === "register" ? "Create Editor Account" : "Editor Sign-In"}
             </h2>
             <p style={{ fontSize: "13.5px", color: "var(--muted)", marginBottom: "18px" }}>
-              Access is restricted to authorized editorial staff. Enter your editor name and password.
+              {authMode === "register"
+                ? "Register a new editor account with your name and password."
+                : "Enter your editor name and password to access the workspace."}
             </p>
 
-            <form onSubmit={handleLoginSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <form onSubmit={handleAuthSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "4px" }}>
                   Editor Username
@@ -310,9 +342,9 @@ export default function App() {
                   type="text"
                   required
                   autoComplete="username"
-                  placeholder="Enter editor username"
-                  value={loginForm.username}
-                  onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
+                  placeholder="e.g. dosen_budi"
+                  value={authForm.username}
+                  onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
                   style={{ width: "100%", padding: "9px 11px", borderRadius: "7px", border: "1px solid #cbd5e1" }}
                 />
               </div>
@@ -324,10 +356,11 @@ export default function App() {
                 <input
                   type="password"
                   required
-                  autoComplete="current-password"
-                  placeholder="Enter password"
-                  value={loginForm.password}
-                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                  minLength={4}
+                  autoComplete={authMode === "register" ? "new-password" : "current-password"}
+                  placeholder="At least 4 characters"
+                  value={authForm.password}
+                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
                   style={{ width: "100%", padding: "9px 11px", borderRadius: "7px", border: "1px solid #cbd5e1" }}
                 />
               </div>
@@ -335,10 +368,16 @@ export default function App() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={loginLoading}
+                disabled={authLoading}
                 style={{ width: "100%", padding: "10px", marginTop: "4px", fontWeight: 700 }}
               >
-                {loginLoading ? "Signing in..." : "Sign In as Editor"}
+                {authLoading
+                  ? authMode === "register"
+                    ? "Creating account..."
+                    : "Signing in..."
+                  : authMode === "register"
+                  ? "Register & Enter"
+                  : "Sign In as Editor"}
               </button>
             </form>
           </div>
