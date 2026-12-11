@@ -16,6 +16,48 @@ import AuditReport from "./components/AuditReport";
 import EmailComposer from "./components/EmailComposer";
 import HistoryTable from "./components/HistoryTable";
 
+function JournalCrest({ size = 26 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M8 46C15 43 24 44 32 49C40 44 49 43 56 46V18C49 15 40 16 32 21C24 16 15 15 8 18V46Z"
+        stroke="#14283C"
+        strokeWidth="3.2"
+        strokeLinejoin="round"
+        fill="#FFFFFF"
+      />
+      <path
+        d="M14 41C19 39.5 25 40.5 30 43.5"
+        stroke="#A87C1E"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M50 41C45 39.5 39 40.5 34 43.5"
+        stroke="#A87C1E"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M32 9L39 24L35 37H29L25 24L32 9Z"
+        fill="#14283C"
+        stroke="#A87C1E"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <circle cx="32" cy="24" r="2.2" fill="#F7F4EC" />
+      <line x1="32" y1="9" x2="32" y2="21.5" stroke="#F7F4EC" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [dbStatus, setDbStatus] = useState("checking");
   const [editor, setEditor] = useState(() => {
@@ -160,7 +202,7 @@ export default function App() {
           revisionTarget ? revisionTarget.id : null,
           cslFile
         ),
-        new Promise((resolve) => setTimeout(resolve, 1200)),
+        new Promise((resolve) => setTimeout(resolve, 900)),
       ]);
       setRevisionTarget(null);
       await loadRegistry(1);
@@ -184,14 +226,14 @@ export default function App() {
       const updated = await saveDecision(id, status, notes);
       await loadRegistry(page);
       setActiveManuscript(updated);
-      notify("success", "Editorial verdict and notes saved to Neon Cloud PostgreSQL.");
+      notify("success", "Editorial verdict and notes saved to PostgreSQL.");
     } catch (err) {
       notify("error", err.message);
     }
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm("Remove this manuscript record from the editorial registry?")) return;
+    if (!window.confirm("Remove this manuscript record from your editorial desk?")) return;
     try {
       await deleteManuscript(id);
       await loadRegistry(page);
@@ -210,13 +252,15 @@ export default function App() {
     <div>
       <header className="topbar">
         <div className="brand-wrap">
-          <div className="brand-crest">R</div>
+          <div className="brand-crest">
+            <JournalCrest size={28} />
+          </div>
           <div>
             <h1>
               Review<span>Mate</span>
             </h1>
             <div className="topbar-sub">
-              Editorial Manuscript Preflight Suite • Editors Only
+              Academic Journal Editorial Preflight Desk • UPI &amp; SINTA Standards
             </div>
           </div>
         </div>
@@ -234,17 +278,17 @@ export default function App() {
               style={{
                 background:
                   dbStatus === "online"
-                    ? "#22c55e"
+                    ? "#4ade80"
                     : dbStatus === "offline"
-                    ? "#ef4444"
-                    : "#f59e0b",
+                    ? "#f87171"
+                    : "#fbbf24",
               }}
             />
             {dbStatus === "online"
-              ? "Neon Cloud PostgreSQL Connected"
+              ? "PostgreSQL Registry Online"
               : dbStatus === "offline"
               ? "Database Offline"
-              : "Checking Database..."}
+              : "Connecting..."}
           </div>
 
           {editor && (
@@ -252,11 +296,12 @@ export default function App() {
               <span
                 style={{
                   fontSize: "12.5px",
-                  fontWeight: 700,
-                  padding: "6px 10px",
-                  borderRadius: "8px",
-                  background: "rgba(255,255,255,0.12)",
-                  color: "#f8e3b4",
+                  fontWeight: 600,
+                  padding: "5px 10px",
+                  borderRadius: "3px",
+                  border: "1px solid rgba(255,255,255,0.28)",
+                  background: "rgba(255,255,255,0.08)",
+                  color: "#f7f4ec",
                 }}
               >
                 Editor: {editor.username}
@@ -264,7 +309,7 @@ export default function App() {
               <button
                 className="btn btn-secondary"
                 onClick={handleLogout}
-                style={{ padding: "6px 10px", fontSize: "12px" }}
+                style={{ padding: "5px 10px", fontSize: "12px" }}
               >
                 Logout
               </button>
@@ -277,14 +322,14 @@ export default function App() {
         {banner && (
           <div
             style={{
-              padding: "12px 16px",
-              borderRadius: "9px",
+              padding: "10px 14px",
+              borderRadius: "3px",
               marginBottom: "16px",
-              fontSize: "13.5px",
+              fontSize: "13px",
               fontWeight: 600,
-              background: banner.type === "error" ? "#fef2f2" : "#ecfdf5",
-              color: banner.type === "error" ? "#991b1b" : "#065f46",
-              border: `1px solid ${banner.type === "error" ? "#fecaca" : "#a7f3d0"}`,
+              background: banner.type === "error" ? "#fef2f2" : "#f0fdf4",
+              color: banner.type === "error" ? "#991b1b" : "#166534",
+              border: `1px solid ${banner.type === "error" ? "#fca5a5" : "#86efac"}`,
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
@@ -303,14 +348,35 @@ export default function App() {
         {!editor ? (
           <div
             className="card card-accent-top"
-            style={{ maxWidth: "440px", margin: "48px auto", padding: "28px" }}
+            style={{ maxWidth: "430px", margin: "44px auto", padding: "26px" }}
           >
-            <div style={{ display: "flex", gap: "8px", marginBottom: "18px" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                paddingBottom: "14px",
+                marginBottom: "16px",
+                borderBottom: "1px solid var(--border)",
+              }}
+            >
+              <JournalCrest size={34} />
+              <div>
+                <div className="editorial-serif" style={{ fontSize: "16px", color: "var(--navy)" }}>
+                  Editorial Board Access
+                </div>
+                <div style={{ fontSize: "12px", color: "var(--muted)" }}>
+                  Manuscript Preflight &amp; Desk Review System
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
               <button
                 type="button"
                 className={authMode === "login" ? "btn btn-primary" : "btn btn-secondary"}
                 onClick={() => setAuthMode("login")}
-                style={{ flex: 1, padding: "8px" }}
+                style={{ flex: 1, padding: "7px" }}
               >
                 Sign In
               </button>
@@ -318,19 +384,19 @@ export default function App() {
                 type="button"
                 className={authMode === "register" ? "btn btn-primary" : "btn btn-secondary"}
                 onClick={() => setAuthMode("register")}
-                style={{ flex: 1, padding: "8px" }}
+                style={{ flex: 1, padding: "7px" }}
               >
                 Register Editor
               </button>
             </div>
 
-            <h2 style={{ fontSize: "20px", marginBottom: "6px", color: "var(--forest)" }}>
-              {authMode === "register" ? "Create Editor Account" : "Editor Sign-In"}
+            <h2 style={{ fontSize: "19px", marginBottom: "4px", color: "var(--navy)" }}>
+              {authMode === "register" ? "New Editor Registration" : "Editor Sign-In"}
             </h2>
-            <p style={{ fontSize: "13.5px", color: "var(--muted)", marginBottom: "18px" }}>
+            <p style={{ fontSize: "13px", color: "var(--muted)", marginBottom: "16px" }}>
               {authMode === "register"
-                ? "Register a new editor account with your name and password."
-                : "Enter your editor name and password to access the workspace."}
+                ? "Create an individual editor account. Your uploaded manuscripts remain private to your account."
+                : "Sign in with your editor username and password."}
             </p>
 
             <form onSubmit={handleAuthSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
@@ -342,10 +408,10 @@ export default function App() {
                   type="text"
                   required
                   autoComplete="username"
-                  placeholder="e.g. dosen_budi"
+                  placeholder="e.g. dosen_upi"
                   value={authForm.username}
                   onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
-                  style={{ width: "100%", padding: "9px 11px", borderRadius: "7px", border: "1px solid #cbd5e1" }}
+                  style={{ width: "100%" }}
                 />
               </div>
 
@@ -358,10 +424,10 @@ export default function App() {
                   required
                   minLength={4}
                   autoComplete={authMode === "register" ? "new-password" : "current-password"}
-                  placeholder="At least 4 characters"
+                  placeholder="Minimum 4 characters"
                   value={authForm.password}
                   onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                  style={{ width: "100%", padding: "9px 11px", borderRadius: "7px", border: "1px solid #cbd5e1" }}
+                  style={{ width: "100%" }}
                 />
               </div>
 
@@ -369,15 +435,15 @@ export default function App() {
                 type="submit"
                 className="btn btn-primary"
                 disabled={authLoading}
-                style={{ width: "100%", padding: "10px", marginTop: "4px", fontWeight: 700 }}
+                style={{ width: "100%", padding: "9px", marginTop: "4px" }}
               >
                 {authLoading
                   ? authMode === "register"
-                    ? "Creating account..."
+                    ? "Registering..."
                     : "Signing in..."
                   : authMode === "register"
-                  ? "Register & Enter"
-                  : "Sign In as Editor"}
+                  ? "Register & Enter Desk"
+                  : "Sign In"}
               </button>
             </form>
           </div>
@@ -411,12 +477,12 @@ export default function App() {
             )}
 
             {listLoading ? (
-              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "24px" }}>
-                Loading manuscript registry...
+              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "22px" }}>
+                Loading your manuscript registry...
               </div>
             ) : manuscripts.length === 0 ? (
-              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "28px" }}>
-                No manuscripts audited yet. Upload a .docx or .pdf file above to start Round 1.
+              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "24px" }}>
+                No manuscripts in your desk yet. Upload a .docx or .pdf manuscript above to start Round 1.
               </div>
             ) : (
               <>
