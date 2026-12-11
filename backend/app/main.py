@@ -261,12 +261,33 @@ async def upload_and_audit(
 
 
 @app.get("/api/manuscripts", response_model=List[schemas.ManuscriptOut])
-def get_manuscripts(db: Session = Depends(get_db)):
+def get_manuscripts(
+    response: Response,
+    page: int = Query(default=1, ge=1, le=1000),
+    page_size: int = Query(default=20, ge=1, le=100),
+    include_rounds: bool = Query(default=True),
+    db: Session = Depends(get_db),
+):
     try:
-        return db.query(models.Manuscript).order_by(models.Manuscript.id.desc()).all()
+        total = db.query(models.Manuscript).count()
+        offset = (page - 1) * page_size
+        items = (
+            db.query(models.Manuscript)
+            .order_by(models.Manuscript.id.desc())
+            .offset(offset)
+            .limit(page_size)
+            .all()
+        )
+        if not include_rounds:
+            for item in items:
+                item.rounds = []
+
+        response.headers["X-Total-Count"] = str(total)
+        response.headers["X-Page"] = str(page)
+        response.headers["X-Page-Size"] = str(page_size)
+        return items
     except SQLAlchemyError:
         raise HTTPException(status_code=500, detail="Failed to load manuscripts.")
-
 
 @app.patch("/api/manuscripts/{manuscript_id}", response_model=schemas.ManuscriptOut)
 def update_manuscript_decision(
@@ -319,6 +340,15 @@ def delete_manuscript(
         db.rollback()
         raise HTTPException(status_code=500, detail="Failed to delete manuscript.")
 
+from sqlalchemy import text
+# ...
+@app.get("/api/health")
+def health_check(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "Neon Cloud PostgreSQL"}
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Database unavailable.")
 
 class NormalizeApiPrefixMiddleware:
     def __init__(self, asgi_app):
