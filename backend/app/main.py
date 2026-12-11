@@ -26,10 +26,17 @@ from app.services.citation_checker import (
 
 Base.metadata.create_all(bind=engine)
 
+with engine.begin() as conn:
+    conn.execute(
+        text(
+            "ALTER TABLE manuscripts ADD COLUMN IF NOT EXISTS owner_username VARCHAR(120) NOT NULL DEFAULT 'editor'"
+        )
+    )
+
 AUTH_SECRET = os.getenv("AUTH_SECRET", "reviewmate-editor-secret-change-in-env")
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024
 
-app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.4.0")
+app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.5.0")
 
 
 def _get_configured_editors() -> Dict[str, str]:
@@ -321,8 +328,9 @@ async def upload_and_audit(
     csl_file: str | None = Form(None),
     manuscript_id: int | None = Form(None),
     db: Session = Depends(get_db),
-    _editor: dict = Depends(require_editor),
+    editor: dict = Depends(require_editor),
 ):
+    owner = editor["username"]
     safe_filename = _sanitize_filename(file.filename)
     if not safe_filename.lower().endswith((".docx", ".pdf")):
         raise HTTPException(
@@ -352,7 +360,10 @@ async def upload_and_audit(
         if manuscript_id is not None:
             manuscript = (
                 db.query(models.Manuscript)
-                .filter(models.Manuscript.id == manuscript_id)
+                .filter(
+                    models.Manuscript.id == manuscript_id,
+                    models.Manuscript.owner_username == owner,
+                )
                 .first()
             )
             if not manuscript:
@@ -361,12 +372,16 @@ async def upload_and_audit(
         if not manuscript:
             manuscript = (
                 db.query(models.Manuscript)
-                .filter(models.Manuscript.title == result["title"])
+                .filter(
+                    models.Manuscript.title == result["title"],
+                    models.Manuscript.owner_username == owner,
+                )
                 .first()
             )
 
         if not manuscript:
             manuscript = models.Manuscript(
+                owner_username=owner,
                 title=result["title"],
                 author_name=result["author_name"],
                 author_email=result["author_email"],
@@ -411,14 +426,15 @@ def get_manuscripts(
     page_size: int = Query(default=20, ge=1, le=100),
     include_rounds: bool = Query(default=True),
     db: Session = Depends(get_db),
-    _editor: dict = Depends(require_editor),
+    editor: dict = Depends(require_editor),
 ):
+    owner = editor["username"]
     try:
-        total = db.query(models.Manuscript).count()
+        base_q = db.query(models.Manuscript).filter(models.Manuscript.owner_username == owner)
+        total = base_q.count()
         offset = (page - 1) * page_size
         items = (
-            db.query(models.Manuscript)
-            .order_by(models.Manuscript.id.desc())
+            base_q.order_by(models.Manuscript.id.desc())
             .offset(offset)
             .limit(page_size)
             .all()
@@ -440,11 +456,15 @@ def update_manuscript_decision(
     manuscript_id: int,
     payload: schemas.DecisionUpdate,
     db: Session = Depends(get_db),
-    _editor: dict = Depends(require_editor),
+    editor: dict = Depends(require_editor),
 ):
+    owner = editor["username"]
     manuscript = (
         db.query(models.Manuscript)
-        .filter(models.Manuscript.id == manuscript_id)
+        .filter(
+            models.Manuscript.id == manuscript_id,
+            models.Manuscript.owner_username == owner,
+        )
         .first()
     )
     if not manuscript:
@@ -469,11 +489,15 @@ def update_manuscript_decision(
 def delete_manuscript(
     manuscript_id: int,
     db: Session = Depends(get_db),
-    _editor: dict = Depends(require_editor),
+    editor: dict = Depends(require_editor),
 ):
+    owner = editor["username"]
     manuscript = (
         db.query(models.Manuscript)
-        .filter(models.Manuscript.id == manuscript_id)
+        .filter(
+            models.Manuscript.id == manuscript_id,
+            models.Manuscript.owner_username == owner,
+        )
         .first()
     )
     if not manuscript:

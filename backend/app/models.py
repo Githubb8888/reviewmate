@@ -21,6 +21,7 @@ class Manuscript(Base):
     title = Column(String(500), nullable=False)
     author_name = Column(String(255), default="Unknown Author")
     author_email = Column(String(255), default="")
+    owner_username = Column(String(120), index=True, nullable=False, default="editor")
     preset_id = Column(String(100), default="apa_sinta")
     status = Column(String(50), default="Minor Revision")
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
