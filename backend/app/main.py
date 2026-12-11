@@ -5,8 +5,9 @@ import re
 from urllib.parse import parse_qs, urlencode
 from typing import List, Optional
 
-from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Header, Query
+from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Header, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -24,7 +25,7 @@ Base.metadata.create_all(bind=engine)
 AUTH_SECRET = os.getenv("AUTH_SECRET", "reviewmate-change-this-secret-in-env")
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024
 
-app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.2.1")
+app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.2.2")
 
 
 def _hash_password(password: str, salt: str = "reviewmate_salt") -> str:
@@ -60,7 +61,7 @@ def _parse_token(token: str) -> Optional[dict]:
     return {"username": username, "role": role}
 
 
-def _seed_default_users(db: Session):
+def _seed_default_users(db: Session) -> None:
     defaults = [
         ("editor", os.getenv("DEMO_EDITOR_PASS", "editor123"), "editor"),
         ("author", os.getenv("DEMO_AUTHOR_PASS", "author123"), "author"),
@@ -76,13 +77,6 @@ def _seed_default_users(db: Session):
                 )
             )
     db.commit()
-
-
-try:
-    with next(get_db()) as _db:
-        _seed_default_users(_db)
-except Exception:
-    pass
 
 
 def get_current_user(authorization: Optional[str] = Header(default=None)) -> dict:
@@ -126,17 +120,23 @@ def _sanitize_csl_filename(csl_file: Optional[str]) -> Optional[str]:
 
 @app.post("/api/auth/login", response_model=schemas.TokenResponse)
 def login(payload: schemas.LoginRequest, db: Session = Depends(get_db)):
-    _seed_default_users(db)
-    user = db.query(models.UserAccount).filter(models.UserAccount.username == payload.username.strip()).first()
-    if not user or not _verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid credentials.")
-    token = _issue_token(user.username, user.role)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "username": user.username,
-        "role": user.role,
-    }
+    try:
+        _seed_default_users(db)
+        user = db.query(models.UserAccount).filter(models.UserAccount.username == payload.username.strip()).first()
+        if not user or not _verify_password(payload.password, user.password_hash):
+            raise HTTPException(status_code=401, detail="Invalid credentials.")
+        token = _issue_token(user.username, user.role)
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "username": user.username,
+            "role": user.role,
+        }
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Database unavailable during authentication.")
 
 
 @app.get("/api/auth/me")
@@ -147,7 +147,7 @@ def get_me(user: dict = Depends(get_current_user)):
 @app.get("/api/health")
 def health_check(db: Session = Depends(get_db)):
     try:
-        db.execute("SELECT 1")
+        db.execute(text("SELECT 1"))
         return {"status": "ok", "database": "Neon Cloud PostgreSQL"}
     except SQLAlchemyError:
         raise HTTPException(status_code=503, detail="Database unavailable.")
@@ -289,6 +289,7 @@ def get_manuscripts(
     except SQLAlchemyError:
         raise HTTPException(status_code=500, detail="Failed to load manuscripts.")
 
+
 @app.patch("/api/manuscripts/{manuscript_id}", response_model=schemas.ManuscriptOut)
 def update_manuscript_decision(
     manuscript_id: int,
@@ -340,15 +341,6 @@ def delete_manuscript(
         db.rollback()
         raise HTTPException(status_code=500, detail="Failed to delete manuscript.")
 
-from sqlalchemy import text
-# ...
-@app.get("/api/health")
-def health_check(db: Session = Depends(get_db)):
-    try:
-        db.execute(text("SELECT 1"))
-        return {"status": "ok", "database": "Neon Cloud PostgreSQL"}
-    except SQLAlchemyError:
-        raise HTTPException(status_code=503, detail="Database unavailable.")
 
 class NormalizeApiPrefixMiddleware:
     def __init__(self, asgi_app):
