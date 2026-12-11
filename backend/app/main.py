@@ -25,14 +25,10 @@ Base.metadata.create_all(bind=engine)
 AUTH_SECRET = os.getenv("AUTH_SECRET", "reviewmate-editor-secret-change-in-env")
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024
 
-app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.3.0")
+app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.3.1")
 
 
 def _get_configured_editors() -> Dict[str, str]:
-    """
-    Формат EDITOR_USERS в env: "dosen1:pass1,dosen2:pass2"
-    Если не задано — дефолтный аккаунт преподавателя editor / editor123.
-    """
     raw = os.getenv("EDITOR_USERS", "").strip()
     editors: Dict[str, str] = {}
     if raw:
@@ -125,6 +121,42 @@ def _sanitize_csl_filename(csl_file: Optional[str]) -> Optional[str]:
     if safe_name != cleaned or not safe_name.lower().endswith(".csl"):
         raise HTTPException(status_code=400, detail="Invalid CSL style filename.")
     return safe_name
+
+
+@app.post("/api/auth/register", response_model=schemas.TokenResponse)
+def register_editor(payload: schemas.RegisterRequest, db: Session = Depends(get_db)):
+    uname = payload.username.strip()
+    if not re.match(r"^[A-Za-z0-9_.-]{2,100}$", uname):
+        raise HTTPException(
+            status_code=400,
+            detail="Username may only contain letters, numbers, underscores, dots, or hyphens.",
+        )
+    try:
+        existing = db.query(models.UserAccount).filter(models.UserAccount.username == uname).first()
+        if existing:
+            raise HTTPException(status_code=409, detail="Editor account with this username already exists.")
+
+        new_user = models.UserAccount(
+            username=uname,
+            role="editor",
+            password_hash=_hash_password(payload.password),
+        )
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
+
+        token = _issue_token(new_user.username)
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "username": new_user.username,
+            "role": "editor",
+        }
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Database unavailable during registration.")
 
 
 @app.post("/api/auth/login", response_model=schemas.TokenResponse)

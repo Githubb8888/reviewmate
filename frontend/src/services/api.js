@@ -18,6 +18,19 @@ export async function loginUser(username, password) {
   return res.json();
 }
 
+export async function registerUser(username, password) {
+  const res = await fetch(`${API_BASE}/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Registration failed");
+  }
+  return res.json();
+}
+
 export async function checkHealth() {
   const res = await fetch(`${API_BASE}/health`);
   if (!res.ok) throw new Error("Database offline");
@@ -25,20 +38,25 @@ export async function checkHealth() {
 }
 
 export async function fetchPresets() {
-  const res = await fetch(`${API_BASE}/presets`);
+  const res = await fetch(`${API_BASE}/presets`, {
+    headers: { ...getAuthHeaders() },
+  });
   if (!res.ok) throw new Error("Failed to load journal presets");
   return res.json();
 }
 
 export async function fetchCslStyles() {
-  const res = await fetch(`${API_BASE}/csl-styles`);
+  const res = await fetch(`${API_BASE}/csl-styles`, {
+    headers: { ...getAuthHeaders() },
+  });
   if (!res.ok) throw new Error("Failed to load CSL styles");
   return res.json();
 }
 
 export async function fetchCslPreview(filename) {
   const res = await fetch(
-    `${API_BASE}/csl-preview?filename=${encodeURIComponent(filename)}`
+    `${API_BASE}/csl-preview?filename=${encodeURIComponent(filename)}`,
+    { headers: { ...getAuthHeaders() } }
   );
   if (!res.ok) return { example: "" };
   return res.json();
