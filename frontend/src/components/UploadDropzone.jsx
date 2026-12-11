@@ -10,13 +10,42 @@ export default function UploadDropzone({
   loading = false,
   revisionTarget = null,
   onClearRevisionTarget,
+  onAddCustomJournal,
 }) {
   const fileInputRef = useRef(null);
   const [dragActive, setDragActive] = useState(false);
   const [localError, setLocalError] = useState("");
+  const [mode, setMode] = useState(
+    selectedStandard?.startsWith("csl:") ? "csl" : "journal"
+  );
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [customRule, setCustomRule] = useState({
+    name: "",
+    publisher: "",
+    citation_label: "APA 7th (Author, Year)",
+    abstract_min: 150,
+    abstract_max: 250,
+  });
 
   const activePreset =
     presets.find((p) => `preset:${p.id}` === selectedStandard) || null;
+
+  const handleModeSwitch = (nextMode) => {
+    setMode(nextMode);
+    if (nextMode === "journal") {
+      if (!selectedStandard?.startsWith("preset:") && presets[0]) {
+        onStandardChange(`preset:${presets[0].id}`);
+      }
+    } else if (nextMode === "csl") {
+      if (!selectedStandard?.startsWith("csl:") && cslStyles.length > 0) {
+        const first =
+          typeof cslStyles[0] === "string"
+            ? cslStyles[0]
+            : cslStyles[0].filename || cslStyles[0].id;
+        onStandardChange(`csl:${first}`);
+      }
+    }
+  };
 
   const handleFiles = (files) => {
     setLocalError("");
@@ -41,6 +70,37 @@ export default function UploadDropzone({
     }
   };
 
+  const handleCreateCustomJournal = (e) => {
+    e.preventDefault();
+    if (!customRule.name.trim()) return;
+    const id = customRule.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "");
+    const created = {
+      id: id || `custom_${Date.now()}`,
+      name: customRule.name.trim(),
+      publisher: customRule.publisher.trim() || "Custom Editorial Standard",
+      citation_label: customRule.citation_label.trim() || "APA 7th",
+      abstract_min: Number(customRule.abstract_min) || 150,
+      abstract_max: Number(customRule.abstract_max) || 250,
+    };
+    if (onAddCustomJournal) {
+      onAddCustomJournal(created);
+    }
+    setMode("journal");
+    onStandardChange(`preset:${created.id}`);
+    setCustomRule({
+      name: "",
+      publisher: "",
+      citation_label: "APA 7th (Author, Year)",
+      abstract_min: 150,
+      abstract_max: 250,
+    });
+    setShowAddForm(false);
+  };
+
   return (
     <section className="card">
       <div
@@ -48,31 +108,145 @@ export default function UploadDropzone({
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          gap: "12px",
+          gap: "10px",
           flexWrap: "wrap",
           marginBottom: "12px",
         }}
       >
-        <div>
-          <h2 style={{ fontSize: "16px", marginBottom: "2px" }}>
-            {revisionTarget
-              ? `Upload Revision for: ${revisionTarget.title}`
-              : "Manuscript Preflight Check"}
-          </h2>
-          <p style={{ fontSize: "12.5px", color: "#57606a" }}>
-            Select a target standard and upload an academic manuscript (.docx or .pdf).
-          </p>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={mode === "journal" ? "btn btn-primary" : "btn"}
+            onClick={() => handleModeSwitch("journal")}
+          >
+            Journal Audit ({presets.length})
+          </button>
+          <button
+            type="button"
+            className={mode === "csl" ? "btn btn-primary" : "btn"}
+            onClick={() => handleModeSwitch("csl")}
+          >
+            Citation Styles ({cslStyles.length})
+          </button>
         </div>
 
-        {revisionTarget && onClearRevisionTarget && (
+        <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
           <button
             type="button"
             className="btn"
-            onClick={onClearRevisionTarget}
+            onClick={() => setShowAddForm((v) => !v)}
           >
-            Cancel Revision
+            {showAddForm ? "Close Form" : "+ Add Journal Rules"}
           </button>
-        )}
+          {revisionTarget && onClearRevisionTarget && (
+            <button
+              type="button"
+              className="btn"
+              onClick={onClearRevisionTarget}
+            >
+              Cancel Revision
+            </button>
+          )}
+        </div>
+      </div>
+
+      {showAddForm && (
+        <form
+          onSubmit={handleCreateCustomJournal}
+          style={{
+            backgroundColor: "#f6f8fa",
+            border: "1px solid #d0d7de",
+            borderRadius: "6px",
+            padding: "12px",
+            marginBottom: "14px",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: "10px",
+            alignItems: "end",
+          }}
+        >
+          <div>
+            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, marginBottom: "3px" }}>
+              Journal Name
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. Jurnal Pendidikan UPI"
+              value={customRule.name}
+              onChange={(e) => setCustomRule({ ...customRule, name: e.target.value })}
+              style={{ width: "100%" }}
+            />
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, marginBottom: "3px" }}>
+              Publisher / Institution
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. Universitas Pendidikan Indonesia"
+              value={customRule.publisher}
+              onChange={(e) => setCustomRule({ ...customRule, publisher: e.target.value })}
+              style={{ width: "100%" }}
+            />
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, marginBottom: "3px" }}>
+              Citation Style
+            </label>
+            <input
+              type="text"
+              value={customRule.citation_label}
+              onChange={(e) => setCustomRule({ ...customRule, citation_label: e.target.value })}
+              style={{ width: "100%" }}
+            />
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, marginBottom: "3px" }}>
+              Abstract Min–Max Words
+            </label>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <input
+                type="number"
+                min={50}
+                max={1000}
+                value={customRule.abstract_min}
+                onChange={(e) => setCustomRule({ ...customRule, abstract_min: e.target.value })}
+                style={{ width: "50%" }}
+              />
+              <input
+                type="number"
+                min={100}
+                max={2000}
+                value={customRule.abstract_max}
+                onChange={(e) => setCustomRule({ ...customRule, abstract_max: e.target.value })}
+                style={{ width: "50%" }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>
+              Save Journal
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div style={{ marginBottom: "10px" }}>
+        <h2 style={{ fontSize: "16px", marginBottom: "2px" }}>
+          {revisionTarget
+            ? `Upload Revision for: ${revisionTarget.title}`
+            : "Manuscript Preflight Check"}
+        </h2>
+        <p style={{ fontSize: "12.5px", color: "#57606a" }}>
+          {mode === "csl"
+            ? "Select a CSL citation style and upload a .docx or .pdf manuscript."
+            : "Select a journal preset and upload a .docx or .pdf manuscript."}
+        </p>
       </div>
 
       <div
@@ -84,54 +258,50 @@ export default function UploadDropzone({
           marginBottom: "12px",
         }}
       >
-        <label
-          htmlFor="standard-select"
-          style={{ fontSize: "13px", fontWeight: 600 }}
-        >
-          Standard:
+        <label htmlFor="standard-select" style={{ fontSize: "13px", fontWeight: 600 }}>
+          {mode === "csl" ? "CSL Style:" : "Target Journal:"}
         </label>
-        <select
-          id="standard-select"
-          value={selectedStandard}
-          onChange={(e) => onStandardChange(e.target.value)}
-          disabled={loading}
-          style={{ minWidth: "260px", maxWidth: "100%" }}
-        >
-          <optgroup label="Journal Presets">
+
+        {mode === "journal" ? (
+          <select
+            id="standard-select"
+            value={selectedStandard}
+            onChange={(e) => onStandardChange(e.target.value)}
+            disabled={loading}
+            style={{ minWidth: "260px", maxWidth: "100%" }}
+          >
             {presets.map((preset) => (
               <option key={preset.id} value={`preset:${preset.id}`}>
                 {preset.name}
               </option>
             ))}
-          </optgroup>
-
-          {cslStyles.length > 0 && (
-            <optgroup label="Citation Styles (CSL)">
-              {cslStyles.map((style) => {
-                const val = typeof style === "string" ? style : style.filename || style.id;
-                const label =
-                  typeof style === "string"
-                    ? style.replace(/\.csl$/i, "")
-                    : style.title || style.name || val;
-                return (
-                  <option key={val} value={`csl:${val}`}>
-                    {label}
-                  </option>
-                );
-              })}
-            </optgroup>
-          )}
-        </select>
+          </select>
+        ) : (
+          <select
+            id="standard-select"
+            value={selectedStandard}
+            onChange={(e) => onStandardChange(e.target.value)}
+            disabled={loading}
+            style={{ minWidth: "260px", maxWidth: "100%" }}
+          >
+            {cslStyles.map((style) => {
+              const val = typeof style === "string" ? style : style.filename || style.id;
+              const label =
+                typeof style === "string"
+                  ? style.replace(/\.csl$/i, "")
+                  : style.title || style.name || val;
+              return (
+                <option key={val} value={`csl:${val}`}>
+                  {label}
+                </option>
+              );
+            })}
+          </select>
+        )}
       </div>
 
-      {activePreset && (
-        <div
-          style={{
-            fontSize: "12.5px",
-            color: "#57606a",
-            marginBottom: "12px",
-          }}
-        >
+      {mode === "journal" && activePreset && (
+        <div style={{ fontSize: "12.5px", color: "#57606a", marginBottom: "12px" }}>
           {activePreset.publisher ? `${activePreset.publisher} · ` : ""}
           {activePreset.citation_label ? `${activePreset.citation_label} · ` : ""}
           {typeof activePreset.abstract_min === "number" &&
@@ -141,7 +311,7 @@ export default function UploadDropzone({
         </div>
       )}
 
-      {cslExample && (
+      {mode === "csl" && cslExample && (
         <div
           style={{
             fontSize: "12.5px",
