@@ -16,48 +16,6 @@ import AuditReport from "./components/AuditReport";
 import EmailComposer from "./components/EmailComposer";
 import HistoryTable from "./components/HistoryTable";
 
-function JournalCrest({ size = 26 }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <path
-        d="M8 46C15 43 24 44 32 49C40 44 49 43 56 46V18C49 15 40 16 32 21C24 16 15 15 8 18V46Z"
-        stroke="#14283C"
-        strokeWidth="3.2"
-        strokeLinejoin="round"
-        fill="#FFFFFF"
-      />
-      <path
-        d="M14 41C19 39.5 25 40.5 30 43.5"
-        stroke="#A87C1E"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M50 41C45 39.5 39 40.5 34 43.5"
-        stroke="#A87C1E"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M32 9L39 24L35 37H29L25 24L32 9Z"
-        fill="#14283C"
-        stroke="#A87C1E"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <circle cx="32" cy="24" r="2.2" fill="#F7F4EC" />
-      <line x1="32" y1="9" x2="32" y2="21.5" stroke="#F7F4EC" strokeWidth="1.6" />
-    </svg>
-  );
-}
-
 export default function App() {
   const [dbStatus, setDbStatus] = useState("checking");
   const [editor, setEditor] = useState(() => {
@@ -169,8 +127,8 @@ export default function App() {
       notify(
         "success",
         authMode === "register"
-          ? `Registered and signed in as editor: ${data.username}`
-          : `Signed in as editor: ${data.username}`
+          ? `Registered as ${data.username}`
+          : `Signed in as ${data.username}`
       );
     } catch (err) {
       notify("error", err.message);
@@ -202,12 +160,12 @@ export default function App() {
           revisionTarget ? revisionTarget.id : null,
           cslFile
         ),
-        new Promise((resolve) => setTimeout(resolve, 900)),
+        new Promise((resolve) => setTimeout(resolve, 600)),
       ]);
       setRevisionTarget(null);
       await loadRegistry(1);
       selectManuscriptWithDefaults(updatedManuscript);
-      notify("success", `Preflight audit completed (${updatedManuscript.decision}).`);
+      notify("success", `Audit finished (${updatedManuscript.decision}).`);
     } catch (err) {
       notify("error", err.message);
     } finally {
@@ -226,21 +184,21 @@ export default function App() {
       const updated = await saveDecision(id, status, notes);
       await loadRegistry(page);
       setActiveManuscript(updated);
-      notify("success", "Editorial verdict and notes saved to PostgreSQL.");
+      notify("success", "Saved.");
     } catch (err) {
       notify("error", err.message);
     }
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm("Remove this manuscript record from your editorial desk?")) return;
+    if (!window.confirm("Delete this record?")) return;
     try {
       await deleteManuscript(id);
       await loadRegistry(page);
       if (activeManuscript?.id === id) {
         setActiveManuscript(null);
       }
-      notify("success", "Manuscript record removed.");
+      notify("success", "Deleted.");
     } catch (err) {
       notify("error", err.message);
     }
@@ -251,85 +209,34 @@ export default function App() {
   return (
     <div>
       <header className="topbar">
-        <div className="brand-wrap">
-          <div className="brand-crest">
-            <JournalCrest size={28} />
-          </div>
-          <div>
-            <h1>
-              Review<span>Mate</span>
-            </h1>
-            <div className="topbar-sub">
-              Academic Journal Editorial Preflight Desk • UPI &amp; SINTA Standards
-            </div>
+        <div>
+          <div className="topbar-title">ReviewMate</div>
+          <div className="topbar-sub">
+            {dbStatus === "online" ? "DB: connected" : dbStatus === "offline" ? "DB: offline" : "DB: checking"}
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-          <div
-            className="badge-cloud"
-            style={{
-              borderColor: dbStatus === "offline" ? "#fca5a5" : undefined,
-              color: dbStatus === "offline" ? "#fecaca" : undefined,
-            }}
-          >
-            <span
-              className="live-dot"
-              style={{
-                background:
-                  dbStatus === "online"
-                    ? "#4ade80"
-                    : dbStatus === "offline"
-                    ? "#f87171"
-                    : "#fbbf24",
-              }}
-            />
-            {dbStatus === "online"
-              ? "PostgreSQL Registry Online"
-              : dbStatus === "offline"
-              ? "Database Offline"
-              : "Connecting..."}
+        {editor && (
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span style={{ fontSize: "13px", color: "#1f2328" }}>{editor.username}</span>
+            <button className="btn" onClick={handleLogout}>
+              Logout
+            </button>
           </div>
-
-          {editor && (
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span
-                style={{
-                  fontSize: "12.5px",
-                  fontWeight: 600,
-                  padding: "5px 10px",
-                  borderRadius: "3px",
-                  border: "1px solid rgba(255,255,255,0.28)",
-                  background: "rgba(255,255,255,0.08)",
-                  color: "#f7f4ec",
-                }}
-              >
-                Editor: {editor.username}
-              </span>
-              <button
-                className="btn btn-secondary"
-                onClick={handleLogout}
-                style={{ padding: "5px 10px", fontSize: "12px" }}
-              >
-                Logout
-              </button>
-            </div>
-          )}
-        </div>
+        )}
       </header>
 
       <main className="container">
         {banner && (
           <div
             style={{
-              padding: "10px 14px",
-              borderRadius: "3px",
-              marginBottom: "16px",
+              padding: "9px 12px",
+              borderRadius: "6px",
+              marginBottom: "14px",
               fontSize: "13px",
-              fontWeight: 600,
-              background: banner.type === "error" ? "#fef2f2" : "#f0fdf4",
+              background: banner.type === "error" ? "#fff5f5" : "#f0fdf4",
               color: banner.type === "error" ? "#991b1b" : "#166534",
-              border: `1px solid ${banner.type === "error" ? "#fca5a5" : "#86efac"}`,
+              border: `1px solid ${banner.type === "error" ? "#fecaca" : "#bbf7d0"}`,
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
@@ -338,7 +245,7 @@ export default function App() {
             <span>{banner.text}</span>
             <button
               onClick={() => setBanner(null)}
-              style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700 }}
+              style={{ background: "none", border: "none", cursor: "pointer" }}
             >
               ✕
             </button>
@@ -346,69 +253,34 @@ export default function App() {
         )}
 
         {!editor ? (
-          <div
-            className="card card-accent-top"
-            style={{ maxWidth: "430px", margin: "44px auto", padding: "26px" }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "10px",
-                paddingBottom: "14px",
-                marginBottom: "16px",
-                borderBottom: "1px solid var(--border)",
-              }}
-            >
-              <JournalCrest size={34} />
-              <div>
-                <div className="editorial-serif" style={{ fontSize: "16px", color: "var(--navy)" }}>
-                  Editorial Board Access
-                </div>
-                <div style={{ fontSize: "12px", color: "var(--muted)" }}>
-                  Manuscript Preflight &amp; Desk Review System
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
+          <div className="card" style={{ maxWidth: "380px", margin: "40px auto" }}>
+            <div style={{ display: "flex", gap: "6px", marginBottom: "14px" }}>
               <button
                 type="button"
-                className={authMode === "login" ? "btn btn-primary" : "btn btn-secondary"}
+                className={authMode === "login" ? "btn btn-primary" : "btn"}
                 onClick={() => setAuthMode("login")}
-                style={{ flex: 1, padding: "7px" }}
+                style={{ flex: 1 }}
               >
-                Sign In
+                Login
               </button>
               <button
                 type="button"
-                className={authMode === "register" ? "btn btn-primary" : "btn btn-secondary"}
+                className={authMode === "register" ? "btn btn-primary" : "btn"}
                 onClick={() => setAuthMode("register")}
-                style={{ flex: 1, padding: "7px" }}
+                style={{ flex: 1 }}
               >
-                Register Editor
+                Register
               </button>
             </div>
 
-            <h2 style={{ fontSize: "19px", marginBottom: "4px", color: "var(--navy)" }}>
-              {authMode === "register" ? "New Editor Registration" : "Editor Sign-In"}
-            </h2>
-            <p style={{ fontSize: "13px", color: "var(--muted)", marginBottom: "16px" }}>
-              {authMode === "register"
-                ? "Create an individual editor account. Your uploaded manuscripts remain private to your account."
-                : "Sign in with your editor username and password."}
-            </p>
-
-            <form onSubmit={handleAuthSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <form onSubmit={handleAuthSubmit} style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
               <div>
-                <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "4px" }}>
-                  Editor Username
+                <label style={{ display: "block", fontSize: "12.5px", marginBottom: "4px" }}>
+                  Username
                 </label>
                 <input
                   type="text"
                   required
-                  autoComplete="username"
-                  placeholder="e.g. dosen_upi"
                   value={authForm.username}
                   onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
                   style={{ width: "100%" }}
@@ -416,34 +288,21 @@ export default function App() {
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "4px" }}>
+                <label style={{ display: "block", fontSize: "12.5px", marginBottom: "4px" }}>
                   Password
                 </label>
                 <input
                   type="password"
                   required
                   minLength={4}
-                  autoComplete={authMode === "register" ? "new-password" : "current-password"}
-                  placeholder="Minimum 4 characters"
                   value={authForm.password}
                   onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
                   style={{ width: "100%" }}
                 />
               </div>
 
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={authLoading}
-                style={{ width: "100%", padding: "9px", marginTop: "4px" }}
-              >
-                {authLoading
-                  ? authMode === "register"
-                    ? "Registering..."
-                    : "Signing in..."
-                  : authMode === "register"
-                  ? "Register & Enter Desk"
-                  : "Sign In"}
+              <button type="submit" className="btn btn-primary" disabled={authLoading} style={{ marginTop: "4px" }}>
+                {authLoading ? "Please wait..." : authMode === "register" ? "Register" : "Login"}
               </button>
             </form>
           </div>
@@ -477,13 +336,9 @@ export default function App() {
             )}
 
             {listLoading ? (
-              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "22px" }}>
-                Loading your manuscript registry...
-              </div>
+              <div className="card" style={{ color: "#57606a" }}>Loading...</div>
             ) : manuscripts.length === 0 ? (
-              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "24px" }}>
-                No manuscripts in your desk yet. Upload a .docx or .pdf manuscript above to start Round 1.
-              </div>
+              <div className="card" style={{ color: "#57606a" }}>No manuscripts uploaded yet.</div>
             ) : (
               <>
                 <HistoryTable
@@ -497,22 +352,14 @@ export default function App() {
                   onDelete={handleDelete}
                 />
                 {totalPages > 1 && (
-                  <div style={{ display: "flex", justifyContent: "center", gap: "10px", marginTop: "12px", alignItems: "center" }}>
-                    <button
-                      className="btn btn-secondary"
-                      disabled={page <= 1}
-                      onClick={() => loadRegistry(page - 1)}
-                    >
-                      Previous
+                  <div style={{ display: "flex", gap: "8px", marginTop: "10px", alignItems: "center" }}>
+                    <button className="btn" disabled={page <= 1} onClick={() => loadRegistry(page - 1)}>
+                      Prev
                     </button>
-                    <span style={{ fontSize: "13px", fontWeight: 600 }}>
-                      Page {page} of {totalPages} ({totalManuscripts} records)
+                    <span style={{ fontSize: "12.5px" }}>
+                      {page} / {totalPages}
                     </span>
-                    <button
-                      className="btn btn-secondary"
-                      disabled={page >= totalPages}
-                      onClick={() => loadRegistry(page + 1)}
-                    >
+                    <button className="btn" disabled={page >= totalPages} onClick={() => loadRegistry(page + 1)}>
                       Next
                     </button>
                   </div>
