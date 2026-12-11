@@ -4,25 +4,13 @@ from sqlalchemy.orm import relationship
 from app.database import Base
 
 
-class CustomPreset(Base):
-    __tablename__ = "custom_presets"
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
 
-    id = Column(String(100), primary_key=True, index=True)
-    name = Column(String(255), nullable=False)
-    publisher = Column(String(255), default="Custom OJS Journal")
-    citation_style = Column(String(20), default="apa")  # apa | ieee
-    citation_label = Column(String(150), default="APA 7th (Author, Year)")
-    abstract_min = Column(Integer, default=150)
-    abstract_max = Column(Integer, default=250)
-    keywords_min = Column(Integer, default=3)
-    keywords_max = Column(Integer, default=6)
-    title_max_words = Column(Integer, default=20)
-    required_font = Column(String(100), nullable=True)
-    required_font_size_pt = Column(Integer, nullable=True)
-    recency_years = Column(Integer, default=5)
-    recency_min_pct = Column(Integer, default=60)
-    require_doi = Column(Boolean, default=True)
-    check_orcid_and_blind = Column(Boolean, default=False)
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(100), unique=True, nullable=False, index=True)
+    role = Column(String(20), nullable=False, default="editor")  # "editor" | "author"
+    password_hash = Column(String(255), nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
@@ -41,7 +29,7 @@ class Manuscript(Base):
         "ReviewRound",
         back_populates="manuscript",
         cascade="all, delete-orphan",
-        order_by="ReviewRound.round_number"
+        order_by="ReviewRound.round_number",
     )
 
 

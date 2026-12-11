@@ -1,23 +1,18 @@
 from datetime import datetime
 from typing import List, Dict, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
-class CustomPresetCreate(BaseModel):
-    name: str
-    publisher: str = "Universitas Pendidikan Indonesia (Custom OJS)"
-    citation_style: str = "apa"  # "apa" или "ieee"
-    abstract_min: int = 150
-    abstract_max: int = 250
-    keywords_min: int = 3
-    keywords_max: int = 6
-    title_max_words: int = 20
-    required_font: Optional[str] = "Times New Roman"
-    required_font_size_pt: Optional[int] = 12
-    recency_years: int = 5
-    recency_min_pct: int = 60
-    require_doi: bool = True
-    check_orcid_and_blind: bool = False
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=100)
+    password: str = Field(..., min_length=3, max_length=128)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    username: str
+    role: str
 
 
 class AuditIssue(BaseModel):
@@ -60,5 +55,5 @@ class ManuscriptOut(BaseModel):
 
 
 class DecisionUpdate(BaseModel):
-    status: str
-    reviewer_notes: Optional[str] = ""
+    status: str = Field(..., pattern="^(Accept|Minor Revision|Major Revision|Reject)$")
+    reviewer_notes: Optional[str] = Field(default="", max_length=4000)

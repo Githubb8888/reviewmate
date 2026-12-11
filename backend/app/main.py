@@ -1,9 +1,13 @@
+import hashlib
+import hmac
+import os
 import re
-import uuid
 from urllib.parse import parse_qs, urlencode
-from typing import List
-from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException
+from typing import List, Optional
+
+from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Header, Query
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import engine, Base, get_db
@@ -17,106 +21,141 @@ from app.services.citation_checker import (
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.2.0")
+AUTH_SECRET = os.getenv("AUTH_SECRET", "reviewmate-change-this-secret-in-env")
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-DEFAULT_REQUIRED_SECTIONS = [
-    ("abstract", ["abstract", "abstrak"]),
-    ("introduction", ["introduction", "pendahuluan"]),
-    ("method", ["method", "methodology", "materials and methods", "metode", "metode penelitian"]),
-    ("results", ["results", "result and discussion", "results and discussion", "findings", "hasil dan pembahasan"]),
-    ("conclusion", ["conclusion", "conclusions", "kesimpulan", "simpulan"]),
-    ("references", ["references", "reference", "daftar pustaka"]),
-]
+app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.2.1")
 
 
-def _custom_row_to_dict(row: models.CustomPreset) -> dict:
+def _hash_password(password: str, salt: str = "reviewmate_salt") -> str:
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return f"{salt}${digest.hex()}"
+
+
+def _verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        salt, expected_hex = stored_hash.split("$", 1)
+    except ValueError:
+        return False
+    actual_hex = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000).hex()
+    return hmac.compare_digest(actual_hex, expected_hex)
+
+
+def _issue_token(username: str, role: str) -> str:
+    payload = f"{username}:{role}"
+    sig = hmac.new(AUTH_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{username}|{role}|{sig}"
+
+
+def _parse_token(token: str) -> Optional[dict]:
+    parts = token.split("|")
+    if len(parts) != 3:
+        return None
+    username, role, sig = parts
+    if role not in ("editor", "author") or not username:
+        return None
+    expected_sig = hmac.new(AUTH_SECRET.encode("utf-8"), f"{username}:{role}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return None
+    return {"username": username, "role": role}
+
+
+def _seed_default_users(db: Session):
+    defaults = [
+        ("editor", os.getenv("DEMO_EDITOR_PASS", "editor123"), "editor"),
+        ("author", os.getenv("DEMO_AUTHOR_PASS", "author123"), "author"),
+    ]
+    for uname, pwd, role in defaults:
+        existing = db.query(models.UserAccount).filter(models.UserAccount.username == uname).first()
+        if not existing:
+            db.add(
+                models.UserAccount(
+                    username=uname,
+                    role=role,
+                    password_hash=_hash_password(pwd),
+                )
+            )
+    db.commit()
+
+
+try:
+    with next(get_db()) as _db:
+        _seed_default_users(_db)
+except Exception:
+    pass
+
+
+def get_current_user(authorization: Optional[str] = Header(default=None)) -> dict:
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+        user = _parse_token(token)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid authentication token.")
+        return user
+    if os.getenv("STRICT_AUTH", "false").lower() == "true":
+        raise HTTPException(status_code=401, detail="Authentication token required.")
+    return {"username": "guest_editor", "role": "editor"}
+
+
+def require_role(allowed_roles: List[str]):
+    def _checker(user: dict = Depends(get_current_user)) -> dict:
+        if user.get("role") not in allowed_roles:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied for current user role.",
+            )
+        return user
+    return _checker
+
+
+def _sanitize_filename(raw_name: Optional[str]) -> str:
+    safe_base = os.path.basename(raw_name or "manuscript.docx")
+    safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", safe_base)
+    return safe_base[:200] or "manuscript.docx"
+
+
+def _sanitize_csl_filename(csl_file: Optional[str]) -> Optional[str]:
+    if not csl_file:
+        return None
+    cleaned = csl_file.strip()
+    safe_name = os.path.basename(cleaned)
+    if safe_name != cleaned or not safe_name.lower().endswith(".csl"):
+        raise HTTPException(status_code=400, detail="Invalid CSL style filename.")
+    return safe_name
+
+
+@app.post("/api/auth/login", response_model=schemas.TokenResponse)
+def login(payload: schemas.LoginRequest, db: Session = Depends(get_db)):
+    _seed_default_users(db)
+    user = db.query(models.UserAccount).filter(models.UserAccount.username == payload.username.strip()).first()
+    if not user or not _verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid credentials.")
+    token = _issue_token(user.username, user.role)
     return {
-        "id": row.id,
-        "name": row.name,
-        "publisher": row.publisher,
-        "citation_style": row.citation_style,
-        "citation_label": row.citation_label,
-        "abstract_min": row.abstract_min,
-        "abstract_max": row.abstract_max,
-        "keywords_min": row.keywords_min,
-        "keywords_max": row.keywords_max,
-        "title_max_words": row.title_max_words,
-        "title_require_all_caps": False,
-        "required_font": row.required_font or None,
-        "required_font_size_pt": row.required_font_size_pt or None,
-        "recency_years": row.recency_years,
-        "recency_min_pct": row.recency_min_pct,
-        "require_doi": row.require_doi,
-        "check_orcid_and_blind": row.check_orcid_and_blind,
-        "required_sections": DEFAULT_REQUIRED_SECTIONS,
-        "is_custom": True,
+        "access_token": token,
+        "token_type": "bearer",
+        "username": user.username,
+        "role": user.role,
     }
 
 
+@app.get("/api/auth/me")
+def get_me(user: dict = Depends(get_current_user)):
+    return user
+
+
 @app.get("/api/health")
-def health_check():
-    return {"status": "ok", "database": "Neon Cloud PostgreSQL"}
+def health_check(db: Session = Depends(get_db)):
+    try:
+        db.execute("SELECT 1")
+        return {"status": "ok", "database": "Neon Cloud PostgreSQL"}
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Database unavailable.")
 
 
 @app.get("/api/presets")
-def list_presets(db: Session = Depends(get_db)):
-    built_in = [{**p, "is_custom": False} for p in PRESETS.values()]
-    custom_rows = db.query(models.CustomPreset).order_by(models.CustomPreset.created_at.desc()).all()
-    custom_list = [_custom_row_to_dict(r) for r in custom_rows]
-    return custom_list + built_in
-
-
-@app.post("/api/presets")
-def create_custom_preset(payload: schemas.CustomPresetCreate, db: Session = Depends(get_db)):
-    slug = re.sub(r"[^a-z0-9]+", "_", payload.name.lower()).strip("_")[:35]
-    preset_id = f"custom_{slug}_{uuid.uuid4().hex[:5]}"
-    style = payload.citation_style.lower() if payload.citation_style.lower() in ("apa", "ieee") else "apa"
-    label = (
-        f"IEEE Numeric [1] (≥{payload.recency_min_pct}% within {payload.recency_years} yrs)"
-        if style == "ieee"
-        else f"APA 7th (≥{payload.recency_min_pct}% within {payload.recency_years} yrs)"
-    )
-
-    row = models.CustomPreset(
-        id=preset_id,
-        name=payload.name.strip(),
-        publisher=payload.publisher.strip() or "Custom OJS Journal",
-        citation_style=style,
-        citation_label=label,
-        abstract_min=payload.abstract_min,
-        abstract_max=payload.abstract_max,
-        keywords_min=payload.keywords_min,
-        keywords_max=payload.keywords_max,
-        title_max_words=payload.title_max_words,
-        required_font=payload.required_font or None,
-        required_font_size_pt=payload.required_font_size_pt or None,
-        recency_years=payload.recency_years,
-        recency_min_pct=payload.recency_min_pct,
-        require_doi=payload.require_doi,
-        check_orcid_and_blind=payload.check_orcid_and_blind,
-    )
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-    return _custom_row_to_dict(row)
-
-
-@app.delete("/api/presets/{preset_id}")
-def delete_custom_preset(preset_id: str, db: Session = Depends(get_db)):
-    row = db.query(models.CustomPreset).filter(models.CustomPreset.id == preset_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Custom journal preset not found.")
-    db.delete(row)
-    db.commit()
-    return {"deleted": True}
+def list_presets():
+    return list(PRESETS.values())
 
 
 @app.get("/api/csl-styles")
@@ -125,10 +164,11 @@ def get_csl_styles():
 
 
 @app.get("/api/csl-preview")
-def preview_csl_style(filename: str):
+def preview_csl_style(filename: str = Query(..., min_length=1, max_length=255)):
+    safe_name = _sanitize_csl_filename(filename)
     return {
-        "filename": filename,
-        "example": format_reference_example(filename),
+        "filename": safe_name,
+        "example": format_reference_example(safe_name),
     }
 
 
@@ -139,74 +179,93 @@ async def upload_and_audit(
     csl_file: str | None = Form(None),
     manuscript_id: int | None = Form(None),
     db: Session = Depends(get_db),
+    _user: dict = Depends(require_role(["editor", "author"])),
 ):
-    if not file.filename.lower().endswith((".docx", ".pdf")):
+    safe_filename = _sanitize_filename(file.filename)
+    if not safe_filename.lower().endswith((".docx", ".pdf")):
         raise HTTPException(
             status_code=400,
             detail="Only Microsoft Word (.docx) and PDF (.pdf) files are supported.",
         )
 
-    custom_row = db.query(models.CustomPreset).filter(models.CustomPreset.id == preset_id).first()
-    custom_preset_dict = _custom_row_to_dict(custom_row) if custom_row else None
-
     content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds size limit.")
+
+    safe_csl = _sanitize_csl_filename(csl_file)
+
     try:
-        result = audit_docx(content, file.filename, preset_id, csl_file, custom_preset_dict)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Unable to parse file: {str(e)}")
+        result = audit_docx(content, safe_filename, preset_id, safe_csl)
+    except ValueError as ve:
+        raise HTTPException(status_code=422, detail=str(ve))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Unable to parse manuscript file.")
 
-    manuscript = None
-    if manuscript_id:
-        manuscript = (
-            db.query(models.Manuscript)
-            .filter(models.Manuscript.id == manuscript_id)
-            .first()
-        )
+    try:
+        manuscript = None
+        if manuscript_id is not None:
+            manuscript = (
+                db.query(models.Manuscript)
+                .filter(models.Manuscript.id == manuscript_id)
+                .first()
+            )
+            if not manuscript:
+                raise HTTPException(status_code=404, detail="Target manuscript not found.")
 
-    if not manuscript:
-        manuscript = (
-            db.query(models.Manuscript)
-            .filter(models.Manuscript.title == result["title"])
-            .first()
-        )
+        if not manuscript:
+            manuscript = (
+                db.query(models.Manuscript)
+                .filter(models.Manuscript.title == result["title"])
+                .first()
+            )
 
-    if not manuscript:
-        manuscript = models.Manuscript(
-            title=result["title"],
-            author_name=result["author_name"],
-            author_email=result["author_email"],
-            preset_id=preset_id,
-            status=result["decision"],
+        if not manuscript:
+            manuscript = models.Manuscript(
+                title=result["title"],
+                author_name=result["author_name"],
+                author_email=result["author_email"],
+                preset_id=preset_id,
+                status=result["decision"],
+            )
+            db.add(manuscript)
+            db.commit()
+            db.refresh(manuscript)
+            next_round = 1
+        else:
+            next_round = len(manuscript.rounds) + 1
+            manuscript.status = result["decision"]
+            manuscript.preset_id = preset_id
+            if result["author_email"]:
+                manuscript.author_email = result["author_email"]
+
+        review_round = models.ReviewRound(
+            manuscript_id=manuscript.id,
+            round_number=next_round,
+            filename=safe_filename,
+            readiness_score=result["readiness_score"],
+            category_scores=result["category_scores"],
+            issues=result["issues"],
+            decision=result["decision"],
         )
-        db.add(manuscript)
+        db.add(review_round)
         db.commit()
         db.refresh(manuscript)
-        next_round = 1
-    else:
-        next_round = len(manuscript.rounds) + 1
-        manuscript.status = result["decision"]
-        manuscript.preset_id = preset_id
-        if result["author_email"]:
-            manuscript.author_email = result["author_email"]
-
-    review_round = models.ReviewRound(
-        manuscript_id=manuscript.id,
-        round_number=next_round,
-        filename=file.filename,
-        readiness_score=result["readiness_score"],
-        category_scores=result["category_scores"],
-        issues=result["issues"],
-        decision=result["decision"],
-    )
-    db.add(review_round)
-    db.commit()
-    db.refresh(manuscript)
-    return manuscript
+        return manuscript
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to save manuscript audit.")
 
 
 @app.get("/api/manuscripts", response_model=List[schemas.ManuscriptOut])
 def get_manuscripts(db: Session = Depends(get_db)):
-    return db.query(models.Manuscript).order_by(models.Manuscript.id.desc()).all()
+    try:
+        return db.query(models.Manuscript).order_by(models.Manuscript.id.desc()).all()
+    except SQLAlchemyError:
+        raise HTTPException(status_code=500, detail="Failed to load manuscripts.")
 
 
 @app.patch("/api/manuscripts/{manuscript_id}", response_model=schemas.ManuscriptOut)
@@ -214,6 +273,7 @@ def update_manuscript_decision(
     manuscript_id: int,
     payload: schemas.DecisionUpdate,
     db: Session = Depends(get_db),
+    _user: dict = Depends(require_role(["editor"])),
 ):
     manuscript = (
         db.query(models.Manuscript)
@@ -223,19 +283,27 @@ def update_manuscript_decision(
     if not manuscript:
         raise HTTPException(status_code=404, detail="Manuscript record not found.")
 
-    manuscript.status = payload.status
-    if manuscript.rounds:
-        latest_round = manuscript.rounds[-1]
-        latest_round.decision = payload.status
-        latest_round.reviewer_notes = payload.reviewer_notes or ""
+    try:
+        manuscript.status = payload.status
+        if manuscript.rounds:
+            latest_round = manuscript.rounds[-1]
+            latest_round.decision = payload.status
+            latest_round.reviewer_notes = (payload.reviewer_notes or "").strip()
 
-    db.commit()
-    db.refresh(manuscript)
-    return manuscript
+        db.commit()
+        db.refresh(manuscript)
+        return manuscript
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to update decision.")
 
 
 @app.delete("/api/manuscripts/{manuscript_id}")
-def delete_manuscript(manuscript_id: int, db: Session = Depends(get_db)):
+def delete_manuscript(
+    manuscript_id: int,
+    db: Session = Depends(get_db),
+    _user: dict = Depends(require_role(["editor"])),
+):
     manuscript = (
         db.query(models.Manuscript)
         .filter(models.Manuscript.id == manuscript_id)
@@ -243,9 +311,13 @@ def delete_manuscript(manuscript_id: int, db: Session = Depends(get_db)):
     )
     if not manuscript:
         raise HTTPException(status_code=404, detail="Manuscript record not found.")
-    db.delete(manuscript)
-    db.commit()
-    return {"deleted": True}
+    try:
+        db.delete(manuscript)
+        db.commit()
+        return {"deleted": True}
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to delete manuscript.")
 
 
 class NormalizeApiPrefixMiddleware:
