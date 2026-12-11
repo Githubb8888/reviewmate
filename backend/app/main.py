@@ -1,12 +1,16 @@
 import hashlib
 import hmac
+import io
 import os
 import re
+import zipfile
 from urllib.parse import parse_qs, urlencode
 from typing import Dict, List, Optional
 
 from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Header, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from pypdf import PdfReader
+from docx import Document
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -25,7 +29,7 @@ Base.metadata.create_all(bind=engine)
 AUTH_SECRET = os.getenv("AUTH_SECRET", "reviewmate-editor-secret-change-in-env")
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "15")) * 1024 * 1024
 
-app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.3.1")
+app = FastAPI(title="ReviewMate Editorial Preflight API", version="2.4.0")
 
 
 def _get_configured_editors() -> Dict[str, str]:
@@ -121,6 +125,99 @@ def _sanitize_csl_filename(csl_file: Optional[str]) -> Optional[str]:
     if safe_name != cleaned or not safe_name.lower().endswith(".csl"):
         raise HTTPException(status_code=400, detail="Invalid CSL style filename.")
     return safe_name
+
+
+ACADEMIC_MARKERS = (
+    "abstract",
+    "abstrak",
+    "introduction",
+    "pendahuluan",
+    "method",
+    "methodology",
+    "metode",
+    "metodologi",
+    "result",
+    "results",
+    "hasil",
+    "discussion",
+    "pembahasan",
+    "conclusion",
+    "kesimpulan",
+    "references",
+    "bibliography",
+    "daftar pustaka",
+    "keywords",
+    "kata kunci",
+)
+
+
+def _validate_academic_file(content: bytes, safe_filename: str) -> None:
+    lower_name = safe_filename.lower()
+    extracted_text = ""
+
+    if lower_name.endswith(".docx"):
+        if not content.startswith(b"PK\x03\x04"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid .docx file: file signature does not match Word OpenXML archive.",
+            )
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                names = set(zf.namelist())
+                if "[Content_Types].xml" not in names or "word/document.xml" not in names:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Invalid .docx structure: missing word/document.xml (renamed archive or wrong Office format).",
+                    )
+            doc = Document(io.BytesIO(content))
+            parts = [p.text for p in doc.paragraphs if p.text]
+            for table in doc.tables:
+                for row in table.rows:
+                    parts.extend(cell.text for cell in row.cells if cell.text)
+            extracted_text = "\n".join(parts)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=400, detail="Corrupted or unreadable .docx file.")
+
+    elif lower_name.endswith(".pdf"):
+        if not content.lstrip().startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid .pdf file: missing %PDF- header.",
+            )
+        try:
+            reader = PdfReader(io.BytesIO(content))
+            if reader.is_encrypted:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Encrypted/password-protected PDF files are not supported.",
+                )
+            if len(reader.pages) == 0:
+                raise HTTPException(status_code=400, detail="PDF contains zero pages.")
+            pages_text = [(page.extract_text() or "") for page in reader.pages[:25]]
+            extracted_text = "\n".join(pages_text)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=400, detail="Corrupted or unreadable .pdf file.")
+
+    words = re.findall(r"\b\w+\b", extracted_text)
+    if len(words) < 150:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Rejected: document has only {len(words)} words (scanned image PDF, blank form, or non-manuscript file). Minimum 150 words of selectable text required.",
+        )
+
+    lower_text = extracted_text.lower()
+    matched_markers = sum(
+        1 for marker in ACADEMIC_MARKERS if re.search(rf"\b{re.escape(marker)}\b", lower_text)
+    )
+    if matched_markers < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Rejected: uploaded file does not look like an academic manuscript (missing standard sections such as Abstract, Introduction, Method, Conclusion, or References).",
+        )
 
 
 @app.post("/api/auth/register", response_model=schemas.TokenResponse)
@@ -238,6 +335,8 @@ async def upload_and_audit(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Uploaded file exceeds size limit.")
+
+    _validate_academic_file(content, safe_filename)
 
     safe_csl = _sanitize_csl_filename(csl_file)
 
