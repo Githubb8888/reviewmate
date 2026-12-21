@@ -1112,14 +1112,19 @@ def audit_docx(
 
     if is_pdf and ref_part:
         new_ref_re = re.compile(
-            r"^(?:\[\d+\]|\d+\.\s+[A-ZÀ-ÖØ-Þ]|Undang-Undang\s+(?:Republik|Nomor|No\.)|(?:(?:van|von|der|den|de|del|di|la|le)\s+)*[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+\s*,\s*[A-ZÀ-ÖØ-Þ]\.)"
+            r"^(?:\[\d+\]"
+            r"|\d+\.\s+[A-ZÀ-ÖØ-Þ]"
+            r"|Undang-Undang\s+(?:Republik|Nomor|No\.)"
+            r"|(?:(?:van|von|der|den|de|del|di|la|le)\s+)*[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+\s*,\s*[A-ZÀ-ÖØ-Þ]\."
+            r"|[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+(?:\s+[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+){0,3}\.\s*\((?:19|20)\d{2}[a-z]?\))"
         )
         merged_refs = []
         for line in ref_part:
             if new_ref_re.match(line) or not merged_refs:
                 merged_refs.append(line)
             else:
-                merged_refs[-1] += " " + line
+                sep = "" if merged_refs[-1].endswith(("/", "-")) else " "
+                merged_refs[-1] += sep + line
         ref_part = merged_refs
 
     citation_issues = check_citations(body_part, ref_part, preset)
