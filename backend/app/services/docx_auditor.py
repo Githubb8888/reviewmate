@@ -13,6 +13,7 @@ from app.services.scope_checker import check_research_gap, check_scope
 # Indonesian headings recognized for every preset. Matched only as a whole line,
 # so body sentences such as "Hasil kajian menunjukkan ..." are not taken as headings.
 INDONESIAN_HEADINGS = {
+    "abstract": {"abstrak"},
     "introduction": {"pendahuluan"},
     "method": {"metode", "metode penelitian", "metodologi", "metodologi penelitian"},
     "results": {"hasil", "hasil penelitian", "hasil dan pembahasan"},
@@ -178,6 +179,13 @@ def audit_docx(
         paragraphs[0:2] = [f"{paragraphs[0]} {paragraphs[1]}"]
 
     title = paragraphs[0] if paragraphs else filename
+    # a byline ending in a comma continues on the next line
+    # names may follow on lines that start with a footnote mark, e.g. "1, Nabila ..."
+    while len(paragraphs) > 2 and "@" not in paragraphs[2] and (
+            paragraphs[1].endswith(",") or re.match(r"\d{0,2}\s*,", paragraphs[2])):
+        rest = re.sub(r"^\d{1,2}(?=\s*,)", "", paragraphs[2])
+        glue = "" if rest.startswith(",") else " "
+        paragraphs[1:3] = [paragraphs[1] + glue + rest]
     header_block = "\n".join(paragraphs[:14 if is_pdf else 10])
 
     # 1. Manuscript Title Check (Length + ALL CAPS vs Title Case)
@@ -397,7 +405,15 @@ def audit_docx(
 
     # 4b. Structured Abstract Check
     if preset.get("check_structured_abstract") and abs_words > 0:
-        abs_low = abstract_text.lower()
+        # the component keywords are English, so read the English abstract when there is one
+        english = ""
+        start = next((i for i, p in enumerate(paragraphs[:60]) if p.lower().strip(" :") == "abstract"), None)
+        if start is not None:
+            end = next((i for i in range(start + 1, len(paragraphs))
+                        if paragraphs[i].lower().startswith("keywords")), None)
+            if end is not None:
+                english = " ".join(paragraphs[start + 1 : end])
+        abs_low = (english or abstract_text).lower()
         elements = {
             "objective/purpose": r"\b(aim|aims|objective|objectives|purpose|investigate|investigates|study|propose|proposes)\b",
             "methods": r"\b(method|methods|methodology|using|approach|experiment|experiments|survey|analyzed|dataset)\b",
@@ -893,6 +909,10 @@ def audit_docx(
     elif readiness_score >= 65:
         suggested_decision = "Minor Revision"
     else:
+        suggested_decision = "Major Revision"
+
+    # a manuscript lacking two or more required sections is never a minor fix
+    if len(missing_sections) >= 2:
         suggested_decision = "Major Revision"
 
     return {
