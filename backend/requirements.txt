@@ -8,3 +8,4 @@ psycopg[binary]
 python-dotenv
 citeproc-py
 citeproc-py
+pypdfium2>=4.30

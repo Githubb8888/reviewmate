@@ -1,12 +1,41 @@
 import io
 import re
 from collections import Counter
+import pypdfium2 as pdfium
 from docx import Document
 from docx.oxml.ns import qn
 from pypdf import PdfReader
 from app.services.presets import get_preset
 from app.services.citation_checker import check_citations
 from app.services.scope_checker import check_research_gap, check_scope
+
+
+# Indonesian headings recognized for every preset. Matched only as a whole line,
+# so body sentences such as "Hasil kajian menunjukkan ..." are not taken as headings.
+INDONESIAN_HEADINGS = {
+    "introduction": {"pendahuluan"},
+    "method": {"metode", "metode penelitian", "metodologi", "metodologi penelitian"},
+    "results": {"hasil", "hasil penelitian", "hasil dan pembahasan"},
+    "conclusion": {"simpulan", "kesimpulan", "simpulan dan saran", "kesimpulan dan saran",
+                   "simpulan dan rekomendasi", "kesimpulan dan rekomendasi"},
+    "references": {"daftar pustaka", "daftar rujukan"},
+}
+
+
+def _clean_heading(line: str) -> str:
+    return re.sub(r"^([\dIVX]+|[A-H])[\.\)]\s*", "", line.strip(), flags=re.I).lower().strip(" :.-")
+
+
+def _find_section(paragraphs: list, sec_key: str, aliases: list) -> int | None:
+    cleaned = [_clean_heading(p) for p in paragraphs]
+    exact = set(aliases) | INDONESIAN_HEADINGS.get(sec_key, set())
+    for idx, line in enumerate(cleaned):
+        if line in exact:
+            return idx
+    for idx, line in enumerate(cleaned):
+        if any(line.startswith(a + " ") or line.startswith(a + ":") for a in aliases):
+            return idx
+    return None
 
 
 def _has_vertical_table_borders(table) -> bool:
@@ -40,6 +69,28 @@ def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
                 cleaned = line.strip()
                 if cleaned:
                     paragraphs.append(cleaned)
+
+        # Some exports (e.g. Google Docs) make pypdf emit one word per line.
+        # Only then re-read the text with PDFium, which keeps lines and columns.
+        if paragraphs and sum(len(p.split()) for p in paragraphs) / len(paragraphs) < 3:
+            pdf = pdfium.PdfDocument(file_bytes)
+            paragraphs = [
+                line.strip()
+                for page in pdf
+                for line in page.get_textpage().get_text_range().splitlines()
+                if line.strip()
+            ]
+            # superscript footnote marks split author lines; glue ", Name" pieces back
+            merged = []
+            for line in paragraphs:
+                if merged and line.startswith(","):
+                    merged[-1] += line
+                else:
+                    merged.append(line)
+            paragraphs = merged
+
+        # bare page numbers and footnote marks are not text lines
+        paragraphs = [p for p in paragraphs if not re.fullmatch(r"\d{1,3}", p)]
 
         first_page = reader.pages[0]
         width_mm = round(float(first_page.mediabox.width) * 0.352778)
@@ -121,6 +172,11 @@ def audit_docx(
     # =========================================================
     # BLOCK 1: METADATA, HEADER & DOUBLE-BLIND COMPLIANCE
     # =========================================================
+    # an ALL-CAPS title wrapped over several PDF lines is one title, not title + author
+    while is_pdf and len(paragraphs) > 1 and paragraphs[0].isupper() and paragraphs[1].isupper() \
+            and not paragraphs[1].startswith(("ABSTRA",)):
+        paragraphs[0:2] = [f"{paragraphs[0]} {paragraphs[1]}"]
+
     title = paragraphs[0] if paragraphs else filename
     header_block = "\n".join(paragraphs[:14 if is_pdf else 10])
 
@@ -409,22 +465,13 @@ def audit_docx(
     ref_start_idx = len(paragraphs)
 
     for sec_key, aliases in preset["required_sections"]:
-        found = False
-        for idx, p in enumerate(paragraphs):
-            p_clean = re.sub(r"^[\dIVX]+[\.\)]\s*", "", p.lower()).strip(" :.-")
-            if any(
-                p_clean == alias
-                or p_clean.startswith(alias + " ")
-                or p_clean.startswith(alias + ":")
-                for alias in aliases
-            ):
-                found = True
-                section_positions[sec_key] = idx
-                if sec_key == "references":
-                    ref_start_idx = idx + 1
-                break
-        if not found:
+        idx = _find_section(paragraphs, sec_key, aliases)
+        if idx is None:
             missing_sections.append(aliases[0].title())
+            continue
+        section_positions[sec_key] = idx
+        if sec_key == "references":
+            ref_start_idx = idx + 1
 
     # Reject files that are clearly not journal articles (e.g. interview transcripts, forms, reports)
     found_count = len(section_positions)
@@ -459,6 +506,24 @@ def audit_docx(
             "detail": "Verified Abstract, Introduction, Method, Results & Discussion, Conclusion, and References.",
             "suggestion_en": "",
             "suggestion_id": ""
+        })
+
+    # Indonesian headings submitted to a journal that expects English ones
+    intro_aliases = dict(preset["required_sections"]).get("introduction", [])
+    intro_idx = section_positions.get("introduction")
+    if (
+        intro_idx is not None
+        and "pendahuluan" not in intro_aliases
+        and _clean_heading(paragraphs[intro_idx]) == "pendahuluan"
+    ):
+        issues.append({
+            "id": "struct_heading_language",
+            "category": "structure",
+            "severity": "warning",
+            "title": "Section headings are in Indonesian",
+            "detail": "The selected journal preset expects English section headings.",
+            "suggestion_en": "Please translate the manuscript and its section headings into English for this journal.",
+            "suggestion_id": "Mohon terjemahkan naskah beserta judul bagiannya ke dalam bahasa Inggris untuk jurnal ini.",
         })
 
     # Proportional Weight Analysis
@@ -508,7 +573,7 @@ def audit_docx(
 
     # Sequential Section Numbering Check (1., 2., 3...)
     top_nums = []
-    for p in paragraphs:
+    for p in paragraphs[:ref_start_idx]:
         if len(p.split()) <= 10:
             m = re.match(r"^(\d+)\.\s+[A-Za-z]", p)
             if m:
