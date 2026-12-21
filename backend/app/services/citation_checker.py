@@ -82,13 +82,21 @@ def format_reference_example(csl_filename: str) -> str:
 
 def _extract_ref_year(entry: str) -> int | None:
     """Извлекает ровно один год публикации на библиографическую запись."""
-    # Сначала ищем год в скобках: (2024), (2024a), (2024, May)
     m = re.search(r"\(((?:19|20)\d{2})[a-z]?(?:[,\s][^)]*)?\)", entry)
     if m:
         return int(m.group(1))
-    # Если скобок нет (например, закон или нестандартный стиль) — первое вхождение
     m = re.search(r"\b((?:19|20)\d{2})\b", entry)
     return int(m.group(1)) if m else None
+
+
+def _sort_key_ref(entry: str) -> str:
+    """Нормализует начало записи для алфавитной проверки A-Z."""
+    s = entry.strip()
+    s = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", s)
+    s = re.sub(r"^(?:the|a|an)\s+", "", s, flags=re.I)
+    s = re.sub(r"^(?:van|von|der|den|de|del|di|la|le)\s+", "", s, flags=re.I)
+    s = re.sub(r"[^a-zA-Z0-9\s-]", " ", s).lower()
+    return " ".join(s.split())
 
 
 def check_citations(
@@ -98,7 +106,7 @@ def check_citations(
 ) -> list[dict]:
     issues = []
     style = preset.get("citation_style", "apa")
-    csl_file = preset.get("csl_file")  # например: "apa-6th-edition.csl" или "ieee.csl"
+    csl_file = preset.get("csl_file")
     recency_years = preset.get("recency_years", 5)
     recency_min_pct = preset.get("recency_min_pct", 50)
     require_doi = preset.get("require_doi", False)
@@ -258,9 +266,8 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-        first_words = [re.sub(r"[^a-zA-Z]", "", r.split()[0]).lower() for r in clean_refs if r.split()]
-        first_words = [w for w in first_words if len(w) > 1]
-        if first_words and first_words != sorted(first_words):
+        ref_keys = [_sort_key_ref(r) for r in clean_refs if _sort_key_ref(r)]
+        if ref_keys and ref_keys != sorted(ref_keys):
             issues.append({
                 "id": "apa_alphabet",
                 "category": "citations",
@@ -270,7 +277,7 @@ def check_citations(
                 "suggestion_en": f"Please sort the References list alphabetically by the first author's surname according to {style_display_name} guidelines.",
                 "suggestion_id": f"Mohon urutkan Daftar Pustaka secara alfabetis berdasarkan nama belakang penulis pertama sesuai standar {style_display_name}."
             })
-        elif first_words:
+        elif ref_keys:
             issues.append({
                 "id": "apa_alphabet_ok",
                 "category": "citations",
