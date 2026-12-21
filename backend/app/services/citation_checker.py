@@ -90,13 +90,43 @@ def _extract_ref_year(entry: str) -> int | None:
 
 
 def _sort_key_ref(entry: str) -> str:
-    """Нормализует начало записи для алфавитной проверки A-Z."""
+    """Key for the A-Z check: only the first author's surname or the organisation name.
+
+    Everything from the year onward (title, publisher, wrapped fragments) is ignored,
+    so it can never affect the alphabetical order.
+    """
     s = entry.strip()
     s = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", s)
     s = re.sub(r"^(?:the|a|an)\s+", "", s, flags=re.I)
     s = re.sub(r"^(?:van|von|der|den|de|del|di|la|le)\s+", "", s, flags=re.I)
+
+    # keep only the author part, i.e. the text before the year
+    author_part = re.split(r"\(\s*(?:19|20)\d{2}|\b(?:19|20)\d{2}\b", s, maxsplit=1)[0]
+    if author_part.strip():
+        s = author_part
+
+    # "Day, R. A., & Gastel, B." -> "Day" (APA sorts by first author's surname)
+    if "," in s:
+        s = s.split(",", 1)[0]
+
     s = re.sub(r"[^a-zA-Z0-9\s-]", " ", s).lower()
     return " ".join(s.split())
+
+
+def _find_alphabet_violation(entries: list[str]) -> tuple[str, str] | None:
+    """Returns the first pair of neighbouring entries that is out of A-Z order, else None.
+
+    Only entries with a publication year are checked, so wrapped fragments
+    (e.g. a lone "Cambridge University Press.") are ignored. Equal keys (same
+    first author) are allowed.
+    """
+    real = [e for e in entries if _extract_ref_year(e) is not None]
+    keyed = [(e, _sort_key_ref(e)) for e in real]
+    keyed = [(e, k) for e, k in keyed if k]
+    for (prev_e, prev_k), (cur_e, cur_k) in zip(keyed, keyed[1:]):
+        if cur_k < prev_k:
+            return prev_e, cur_e
+    return None
 
 
 def check_citations(
@@ -266,18 +296,23 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-        ref_keys = [_sort_key_ref(r) for r in clean_refs if _sort_key_ref(r)]
-        if ref_keys and ref_keys != sorted(ref_keys):
+        # Alphabetical order (first-author surname / organisation only; fragments ignored)
+        violation = _find_alphabet_violation(clean_refs)
+        if violation:
+            prev_e, cur_e = violation
             issues.append({
                 "id": "apa_alphabet",
                 "category": "citations",
                 "severity": "warning",
                 "title": "References list is not sorted alphabetically",
-                "detail": f"{style_display_name} requires references to be ordered strictly from A to Z by first author surname.",
+                "detail": (
+                    f"{style_display_name} requires references to be ordered strictly from A to Z by first author surname. "
+                    f"Out of order: \"{prev_e[:50]}…\" is followed by \"{cur_e[:50]}…\"."
+                ),
                 "suggestion_en": f"Please sort the References list alphabetically by the first author's surname according to {style_display_name} guidelines.",
                 "suggestion_id": f"Mohon urutkan Daftar Pustaka secara alfabetis berdasarkan nama belakang penulis pertama sesuai standar {style_display_name}."
             })
-        elif ref_keys:
+        elif any(_extract_ref_year(r) is not None for r in clean_refs):
             issues.append({
                 "id": "apa_alphabet_ok",
                 "category": "citations",
