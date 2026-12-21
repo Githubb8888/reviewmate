@@ -1,3 +1,4 @@
+import inspect
 import io
 import re
 from collections import Counter
@@ -57,6 +58,13 @@ _HEADING_KW_RE = re.compile(
     r"testing|pengujian|analisis|analysis|saran)\b",
     re.I,
 )
+
+
+def _has_param(fn, name: str) -> bool:
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def _clean_heading(line: str) -> str:
@@ -300,7 +308,8 @@ def audit_docx(
         skipped += 1
 
     # An ALL-CAPS title wrapped over several PDF lines is one title, not title + author.
-    # Guard against absorbing authors, affiliations, emails, or section headers.
+    # Allows commas on the subtitle line when the preceding line ends with ":", while
+    # guarding against absorbing authors (digits/superscripts), affiliations, emails, or headers.
     title_glues = 0
     while (
         is_pdf
@@ -310,12 +319,18 @@ def audit_docx(
         and paragraphs[1].isupper()
         and not paragraphs[1].startswith(("ABSTRA", "KEYWO", "KATA", "INTRO", "PENDAH"))
         and not _HEADER_NON_TITLE_RE.search(paragraphs[1])
-        and not re.search(r"[,\d@]", paragraphs[1])
+        and not re.search(r"[\d@¹²³⁴⁵⁶⁷⁸⁹⁰]", paragraphs[1])
+        and (paragraphs[0].rstrip().endswith(":") or "," not in paragraphs[1])
         and len(paragraphs[0].split()) + len(paragraphs[1].split()) <= 28
     ):
         next_is_affil = len(paragraphs) > 2 and bool(_HEADER_NON_TITLE_RE.search(paragraphs[2]))
         prev_last = re.sub(r"[^A-Z]", "", paragraphs[0].split()[-1]) if paragraphs[0].split() else ""
-        if next_is_affil and 1 <= len(paragraphs[1].split()) <= 4 and prev_last not in _TITLE_CONNECTORS:
+        if (
+            next_is_affil
+            and not paragraphs[0].rstrip().endswith(":")
+            and 1 <= len(paragraphs[1].split()) <= 4
+            and prev_last not in _TITLE_CONNECTORS
+        ):
             break
         paragraphs[0:2] = [f"{paragraphs[0]} {paragraphs[1]}"]
         title_glues += 1
@@ -1072,15 +1087,22 @@ def audit_docx(
     # =========================================================
     # BLOCK 3.5: CONTENT (RESEARCH GAP + JOURNAL SCOPE)
     # =========================================================
-    issues.extend(
-        check_research_gap(
-            paragraphs,
-            section_positions,
-            ref_start_idx,
-            abstract_text=abstract_text,
+    if _has_param(check_research_gap, "abstract_text"):
+        issues.extend(
+            check_research_gap(
+                paragraphs,
+                section_positions,
+                ref_start_idx,
+                abstract_text=abstract_text,
+            )
         )
-    )
-    issues.extend(check_scope(paragraphs, preset, abstract_text=abstract_text))
+    else:
+        issues.extend(check_research_gap(paragraphs, section_positions, ref_start_idx))
+
+    if _has_param(check_scope, "abstract_text"):
+        issues.extend(check_scope(paragraphs, preset, abstract_text=abstract_text))
+    else:
+        issues.extend(check_scope(paragraphs, preset))
 
     # =========================================================
     # BLOCK 4: BIBLIOGRAPHY & CITATION INTEGRITY
@@ -1090,7 +1112,7 @@ def audit_docx(
 
     if is_pdf and ref_part:
         new_ref_re = re.compile(
-            r"^(?:\[\d+\]|\d+\.\s+[A-ZÀ-ÖØ-Þ]|(?:(?:van|von|der|den|de|del|di|la|le)\s+)*[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+\s*,\s*[A-ZÀ-ÖØ-Þ]\.)"
+            r"^(?:\[\d+\]|\d+\.\s+[A-ZÀ-ÖØ-Þ]|Undang-Undang\s+(?:Republik|Nomor|No\.)|(?:(?:van|von|der|den|de|del|di|la|le)\s+)*[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+\s*,\s*[A-ZÀ-ÖØ-Þ]\.)"
         )
         merged_refs = []
         for line in ref_part:
