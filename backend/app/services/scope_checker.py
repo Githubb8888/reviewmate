@@ -7,47 +7,86 @@ GAP_TYPES = {
     "empirical": [
         r"inconsisten", r"contradict", r"mixed (?:results|findings|evidence)",
         r"conflicting", r"berbeda[- ]beda", r"tidak konsisten", r"hasil (?:yang )?berbeda",
+        r"hasil(?:nya)? (?:yang )?bertentangan", r"perbedaan (?:hasil|temuan)",
         r"temuan (?:yang )?(?:beragam|berbeda|bertentangan)",
     ],
     "theoretical": [
-        r"theoretical gap", r"lack of (?:a )?theor", r"theor\w+ (?:remain|is|are) (?:unclear|limited|underdeveloped)",
-        r"belum (?:ada|banyak) teori", r"kesenjangan teori", r"teori (?:belum|masih) (?:menjelaskan|terbatas)",
+        r"theoretical gap", r"lack of (?:a )?theor",
+        r"theor\w+ (?:remain|is|are) (?:unclear|limited|underdeveloped)",
+        r"belum (?:ada|banyak) teori", r"kesenjangan teori", r"kekosongan teori",
+        r"teori (?:belum|masih) (?:menjelaskan|terbatas)",
     ],
     "methodological": [
-        r"methodological", r"limitations? of (?:previous|prior|earlier|existing) (?:studies|research|methods)",
-        r"previous (?:studies|research) (?:relied|used|only)", r"keterbatasan metode", r"metode (?:sebelumnya|terdahulu)",
+        r"methodological",
+        r"limitations? of (?:previous|prior|earlier|existing) (?:studies|research|methods)",
+        r"previous (?:studies|research) (?:relied|used|only)",
+        r"keterbatasan metode", r"kelemahan (?:metode|pendekatan)",
+        r"metode (?:sebelumnya|terdahulu)",
     ],
     "contextual": [
-        r"in the (?:context|setting) of", r"contextual gap", r"in indonesia", r"in (?:the )?indonesian context",
-        r"konteks (?:ini|tertentu)?\s*(?:belum|masih)", r"belum (?:banyak )?(?:diteliti|dikaji) (?:di|pada) konteks",
+        r"in the (?:context|setting) of", r"contextual gap",
+        r"in indonesia", r"in (?:the )?indonesian context",
+        r"konteks (?:ini|tertentu)?\s*(?:belum|masih)",
+        r"belum (?:banyak )?(?:diteliti|dikaji|diterapkan) (?:di|pada|dalam) (?:konteks|lingkungan|indonesia)",
     ],
     "population": [
-        r"population gap", r"(?:little|limited|few) (?:attention|studies|research) (?:has been )?(?:on|focus\w* on|about) (?:\w+ ){0,3}(?:students|teachers|patients|elderly|children|workers|employees|parents)",
+        r"population gap",
+        r"(?:little|limited|few) (?:attention|studies|research) (?:has been )?(?:on|focus\w* on|about) (?:\w+ ){0,3}(?:students|teachers|patients|elderly|children|workers|employees|parents)",
         r"belum (?:banyak )?(?:meneliti|mengkaji) (?:\w+ ){0,3}(?:siswa|mahasiswa|guru|pasien|lansia|anak|pekerja|karyawan|orang tua)",
     ],
     "variable": [
-        r"variable gap", r"(?:rarely|seldom|not) (?:been )?(?:examined|investigated|included|considered|explored)",
+        r"variable gap",
+        r"(?:rarely|seldom|not) (?:been )?(?:examined|investigated|included|considered|explored|addressed|analyzed|analysed)",
         r"belum (?:banyak )?(?:memasukkan|mempertimbangkan|menguji|mengkaji) variabel",
     ],
 }
 
 GAP_GENERIC = [
-    r"research gap", r"knowledge gap", r"gap (?:in|between|exists)", r"\bgaps?\b.{0,40}(?:literature|research|studies)",
+    r"research gap", r"knowledge gap", r"gap (?:in|between|exists)",
+    r"\bgaps?\b.{0,40}(?:literature|research|studies)",
     r"remains? (?:unclear|unknown|underexplored|under-explored|understudied|limited|scarce)",
     r"(?:few|limited|scarce|little|no) (?:studies|research|attention|evidence|empirical)",
     r"(?:has|have) (?:not|yet to) (?:been )?(?:sufficiently |adequately |fully |widely )?(?:examined|investigated|explored|studied|addressed)",
-    r"under-?explored", r"understudied", r"novelty", r"this study fills",
-    r"celah penelitian", r"kesenjangan penelitian", r"kebaruan",
-    r"belum (?:banyak |cukup |pernah )?(?:diteliti|dikaji|dibahas|dieksplorasi|diungkap)",
+    r"under-?explored", r"understudied", r"novelty", r"novel (?:approach|framework|model|method)",
+    r"this study fills", r"to the best of our knowledge",
+    r"unlike (?:previous|prior|earlier|existing) (?:studies|research|work|works|literature)",
+    r"in contrast to (?:previous|prior|earlier|existing)",
+    r"bridge(?:s|ing)? (?:the|this|these) (?:knowledge |research )?gap",
+    r"fill(?:s|ing)? (?:the|this|these) (?:knowledge |research )?(?:gap|void)",
+    r"(?:lack|scarcity|dearth|paucity) of (?:previous |prior |existing |empirical )?(?:studies|research|literature|evidence|consensus)",
+    r"overlooked", r"neglected", r"no (?:previous|prior) (?:study|studies|research)",
+    r"celah penelitian", r"kesenjangan penelitian", r"kebaruan", r"kebaharuan", r"orisinalitas",
+    r"sejauh pengetahuan (?:penulis|peneliti)",
+    r"mengisi (?:celah|kesenjangan|kekosongan)",
+    r"berbeda (?:dengan|dari) (?:penelitian|studi|kajian) (?:sebelumnya|terdahulu)",
+    r"belum (?:banyak |cukup |pernah )?(?:diteliti|dikaji|dibahas|dieksplorasi|diungkap|dibandingkan|diuji|dianalisis|diintegrasikan)",
     r"(?:masih )?(?:sedikit|terbatas|jarang|minim) (?:penelitian|studi|kajian)",
-    r"penelitian (?:terdahulu|sebelumnya) (?:belum|masih|hanya)",
+    r"(?:minimnya|kurangnya) (?:penelitian|studi|kajian|literatur|bukti empiris)",
+    r"(?:penelitian|studi|kajian) (?:terdahulu|sebelumnya) (?:belum|masih|hanya|kurang|terbatas)",
+]
+
+# Conceptual / implicit gap wording common in library research & Indonesian humanities papers.
+# Triggers a warning ("gap_weak") instead of a hard critical rejection.
+SOFT_GAP_PATTERNS = [
+    r"kesenjangan (?:pemahaman|konseptual|paradigma|implementasi|kurikulum|praktik)",
+    r"\bkesenjangan\b",
+    r"(?:perlu|harus|upaya) (?:untuk )?(?:dijembatani|menjembatani)",
+    r"\bmenjembatani\b.{0,45}\b(?:kesenjangan|celah|dikotomi|perbedaan|dimensi|sains|teknologi|agama)\b",
+    r"(?:dikotomi|polarisasi|ketimpangan)\b.{0,60}\b(?:ilmu|sains|pendidikan|teknologi|agama|kurikulum|moral|etika)\b",
+    r"(?:kurangnya|minimnya) (?:pemahaman|integrasi|sinergi|perhatian|literasi)",
+    r"(?:belum|masih kurang) (?:optimal|memadai|terintegrasi|terpecahkan|terselesaikan|sepenuhnya)",
+    r"kekosongan (?:konseptual|spiritual|normatif|regulasi|literatur)",
+    r"\b(?:conceptual gap|unresolved (?:issue|problem|question)|remains? a challenge|needs? to be bridged)\b",
 ]
 
 OBJECTIVE_PATTERNS = [
-    r"(?:this|the present|the current) (?:study|research|paper|article|work) (?:aims?|seeks?|intends?|attempts?|purposes?|investigates?|examines?|explores?|analy[sz]es?)",
-    r"the (?:aim|purpose|objective|goal) of this",
-    r"penelitian ini (?:bertujuan|berupaya|bermaksud|menganalisis|mengkaji|meneliti|mengeksplorasi)",
-    r"tujuan (?:dari )?(?:penelitian|studi|artikel) ini",
+    r"(?:this|the present|the current) (?:study|research|paper|article|work|review|manuscript) "
+    r"(?:aims?|seeks?|intends?|attempts?|purposes?|investigates?|examines?|explores?|analy[sz]es?|proposes?|formulates?|addresses?)",
+    r"the (?:aim|purpose|objective|goal)s? of this",
+    r"\bwe (?:aim|seek|investigate|examine|explore|analy[sz]e|propose) to\b",
+    r"(?:penelitian|studi|artikel|kajian|tulisan|makalah|riset) ini "
+    r"(?:bertujuan|berupaya|bermaksud|hendak|ingin|menganalisis|mengkaji|meneliti|mengeksplorasi|merumuskan|membahas|menelaah|menguji|mengidentifikasi)",
+    r"tujuan (?:dari )?(?:penelitian|studi|artikel|kajian|tulisan|makalah|riset) ini",
 ]
 
 
@@ -61,13 +100,50 @@ def _intro_slice(paragraphs, section_positions, ref_start_idx):
     return paragraphs[start + 1:end] or paragraphs[start + 1:start + 60]
 
 
-def check_research_gap(paragraphs, section_positions, ref_start_idx) -> list:
+def _extract_abstract_blocks(paragraphs, section_positions) -> str:
+    """Collect both ABSTRAK and ABSTRACT blocks when a manuscript is bilingual."""
+    chunks = []
+    scan_limit = min(len(paragraphs), 60)
+    i = 0
+    while i < scan_limit:
+        line = paragraphs[i].strip()
+        low = line.lower()
+        if re.match(r"^(abstract|abstrak)\s*(?:[:\-–—]|$)", low):
+            first = re.sub(r"^(abstract|abstrak)\s*[:\-–—]?\s*", "", line, flags=re.I).strip()
+            if first:
+                chunks.append(first)
+            j = i + 1
+            while j < min(len(paragraphs), i + 30):
+                p_low = paragraphs[j].lower().strip()
+                if re.match(r"^(keywords|kata kunci|abstract|abstrak)\s*(?:[:\-–—]|$)", p_low):
+                    break
+                if re.match(r"^(?:(?:\d+|[ivxlc]+)[\.\)]\s*)?(introduction|pendahuluan)\b", p_low):
+                    break
+                chunks.append(paragraphs[j])
+                j += 1
+            i = j
+            continue
+        i += 1
+
+    if chunks:
+        return "\n".join(chunks)
+
+    abs_idx = section_positions.get("abstract")
+    if abs_idx is not None:
+        return "\n".join(paragraphs[abs_idx + 1:abs_idx + 20])
+    return ""
+
+
+def check_research_gap(
+    paragraphs,
+    section_positions,
+    ref_start_idx,
+    abstract_text: str = "",
+    preset: dict | None = None,
+) -> list:
     intro_text = "\n".join(_intro_slice(paragraphs, section_positions, ref_start_idx)).lower()
-    abstract_idx = section_positions.get("abstract")
-    abstract_text = ""
-    if abstract_idx is not None:
-        abstract_text = "\n".join(paragraphs[abstract_idx + 1:abstract_idx + 6]).lower()
-    scan = intro_text + "\n" + abstract_text
+    all_abstracts = _extract_abstract_blocks(paragraphs, section_positions).lower()
+    scan = "\n".join(part for part in (intro_text, (abstract_text or "").lower(), all_abstracts) if part)
 
     found_types = [
         name for name, pats in GAP_TYPES.items()
@@ -75,7 +151,18 @@ def check_research_gap(paragraphs, section_positions, ref_start_idx) -> list:
     ]
     generic_hit = any(re.search(p, scan) for p in GAP_GENERIC)
     has_gap = generic_hit or bool(found_types)
+
+    soft_hits = []
+    if not has_gap:
+        for p in SOFT_GAP_PATTERNS:
+            m = re.search(p, scan)
+            if m:
+                phrase = m.group(0).strip()
+                if phrase not in soft_hits:
+                    soft_hits.append(phrase)
+
     has_objective = any(re.search(p, scan) for p in OBJECTIVE_PATTERNS)
+    strict_gap = bool(preset and preset.get("strict_research_gap"))
 
     issues = []
     if has_gap:
@@ -89,11 +176,22 @@ def check_research_gap(paragraphs, section_positions, ref_start_idx) -> list:
             "suggestion_en": "",
             "suggestion_id": "",
         })
+    elif soft_hits:
+        preview = ", ".join(f'"{h}"' for h in soft_hits[:2])
+        issues.append({
+            "id": "gap_weak",
+            "category": "research_gap",
+            "severity": "warning",
+            "title": "Research gap is implied conceptually, but novelty vs. prior studies is not explicit",
+            "detail": f"Detected problem/gap cues ({preview}), but no explicit comparison with prior studies or novelty wording was found.",
+            "suggestion_en": "Consider strengthening the Introduction by explicitly stating what prior studies missed and how this manuscript offers a new contribution.",
+            "suggestion_id": "Pertimbangkan untuk memperkuat Pendahuluan dengan menjelaskan secara eksplisit kekurangan penelitian terdahulu serta kebaruan artikel ini.",
+        })
     else:
         issues.append({
             "id": "gap_missing",
             "category": "research_gap",
-            "severity": "critical",
+            "severity": "critical" if strict_gap else "warning",
             "title": "No explicit research gap or novelty statement found in Introduction",
             "detail": "The Introduction should move from phenomenon → problem → research gap → objective. "
                       "No wording about inconsistent findings, limited prior studies, or unexplored context/population/variable was detected.",
@@ -117,7 +215,7 @@ def check_research_gap(paragraphs, section_positions, ref_start_idx) -> list:
             "category": "research_gap",
             "severity": "warning",
             "title": "Research objective not clearly stated",
-            "detail": "No sentence such as 'This study aims to...' / 'Penelitian ini bertujuan...' was found in the Introduction or Abstract.",
+            "detail": "No sentence such as 'This study aims to...' / 'Artikel/Penelitian ini bertujuan...' was found in the Introduction or Abstract.",
             "suggestion_en": "Please end the Introduction with a clear statement of the research objective(s) that follows from the gap.",
             "suggestion_id": "Mohon akhiri Pendahuluan dengan pernyataan tujuan penelitian yang jelas dan sesuai dengan research gap.",
         })
@@ -205,14 +303,18 @@ def _distinct_terms(text: str, terms) -> int:
     return sum(1 for term in set(t.lower() for t in terms) if re.search(r"\b" + re.escape(term), text))
 
 
-def _manuscript_sample(paragraphs) -> str:
-    """Title x3 + first ~35 paragraphs (abstract, keywords, introduction)."""
+def _manuscript_sample(paragraphs, abstract_text: str = "") -> str:
+    """Title x3 + first ~45 paragraphs (abstract, keywords, introduction)."""
     title = paragraphs[0] if paragraphs else ""
-    head = "\n".join(paragraphs[1:36])
-    return ((title + "\n") * 3 + head).lower()
+    head = "\n".join(paragraphs[1:45])
+    # Append abstract_text only when it is not already covered in head (avoids double counting)
+    extra = ""
+    if abstract_text and abstract_text[:60].strip().lower() not in head.lower():
+        extra = "\n" + abstract_text
+    return ((title + "\n") * 3 + head + extra).lower()
 
 
-def check_scope(paragraphs, preset) -> list:
+def check_scope(paragraphs, preset, abstract_text: str = "") -> list:
     scope_domains = preset.get("scope_domains")
     extra_terms = preset.get("scope_keywords", [])
     if not scope_domains and not extra_terms:
@@ -220,7 +322,7 @@ def check_scope(paragraphs, preset) -> list:
     if "any" in (scope_domains or []):
         return []  # multidisciplinary journal
 
-    sample = _manuscript_sample(paragraphs)
+    sample = _manuscript_sample(paragraphs, abstract_text=abstract_text)
 
     domain_hits = {name: _count_terms(sample, terms) for name, terms in DOMAIN_LEXICON.items()}
     journal_hits = sum(domain_hits.get(d, 0) for d in (scope_domains or []))
