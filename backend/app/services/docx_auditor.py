@@ -6,6 +6,7 @@ from docx.oxml.ns import qn
 from pypdf import PdfReader
 from app.services.presets import get_preset
 from app.services.citation_checker import check_citations
+from app.services.scope_checker import check_research_gap, check_scope
 
 
 def _has_vertical_table_borders(table) -> bool:
@@ -745,6 +746,11 @@ def audit_docx(
             })
 
     # =========================================================
+    # BLOCK 3.5: CONTENT (RESEARCH GAP + JOURNAL SCOPE)
+    # =========================================================
+    issues.extend(check_research_gap(paragraphs, section_positions, ref_start_idx))
+    issues.extend(check_scope(paragraphs, preset))
+    # =========================================================
     # BLOCK 4: BIBLIOGRAPHY & CITATION INTEGRITY
     # =========================================================
     body_part = paragraphs[:ref_start_idx]
@@ -762,11 +768,12 @@ def audit_docx(
 
     citation_issues = check_citations(body_part, ref_part, preset)
     issues.extend(citation_issues)
-
     # =========================================================
-    # COMPUTE READINESS INDEX (0–100%) ACROSS 4 PILLARS
+    # COMPUTE READINESS INDEX (0–100%) ACROSS ALL CATEGORIES
     # =========================================================
-    categories = ["metadata", "structure", "layout", "citations"]
+    core_categories = ["metadata", "structure", "layout", "citations", "research_gap"]
+    present = {i["category"] for i in issues}
+    categories = core_categories + (["scope"] if "scope" in present else [])
     category_scores = {}
 
     for cat in categories:

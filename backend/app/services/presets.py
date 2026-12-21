@@ -27,6 +27,7 @@ PRESETS = {
         "check_table_horizontal_borders": True,
         "check_section_weights": True,
         "check_orcid_and_blind": True,
+        "scope_domains": ["any"],
         "required_sections": [
             ("abstract", ["abstract", "abstrak"]),
             ("introduction", ["introduction", "pendahuluan"]),
@@ -50,6 +51,7 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        "scope_domains": ["any"],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -78,6 +80,14 @@ PRESETS = {
         "check_declarations": True,
         "check_citation_order": True,
         "check_orcid_and_blind": True,
+        "scope_domains": [
+            "natural_sciences_math", "engineering_physics", "computer_science",
+            "agriculture_environment", "civil_architecture", "space_astronomy",
+        ],
+        "scope_keywords": [
+            "food science", "earth science", "logistic", "laborator", "biosystem", "bio system",
+            "chemical engineering", "space engineering", "astronomy",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -105,6 +115,12 @@ PRESETS = {
         "check_structured_abstract": True,
         "check_citation_order": True,
         "check_orcid_and_blind": True,
+        "scope_domains": ["education", "psychology_social", "economics_business"],
+        "scope_keywords": [
+            "curriculum development", "teaching", "learning media", "counseling", "science education",
+            "engineering education", "chemistry education", "classroom experiment",
+            "social science", "humanities", "ict in education", "new technologies in education",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -114,10 +130,10 @@ PRESETS = {
             ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
-    "upi_jik": {
-        "id": "upi_jik",
-        "name": "UPI — Jurnal Ilmu Komputer (JIK / Bilingual ID-EN)",
-        "publisher": "Dept. of Computer Science, UPI Bandung",
+    "upi_jatikom": {
+        "id": "upi_jatikom",
+        "name": "UPI — Jurnal Aplikasi dan Teori Ilmu Komputer (JATIKOM)",
+        "publisher": "Universitas Pendidikan Indonesia (ejournal.upi.edu/index.php/jatikom)",
         "citation_style": "apa",
         "citation_label": "APA 7th (Author, Year)",
         "abstract_min": 150,
@@ -128,6 +144,15 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        # NOTE: scope text from portal belongs to JATIKOM (Jurnal Aplikasi dan Teori Ilmu Komputer)
+        "scope_domains": ["computer_science"],
+        "scope_keywords": [
+            "bioinformatics", "biometric", "computer network", "computer vision", "multimedia retrieval",
+            "data analysis", "fuzzy logic", "genetic algorithm", "high performance computing",
+            "image processing", "information retrieval", "information security", "intelligent device",
+            "machine learning", "natural language processing", "neural network", "pattern recognition",
+            "robotic", "remote sensing",
+        ],
         "required_sections": [
             ("abstract", ["abstract", "abstrak"]),
             ("introduction", ["introduction", "pendahuluan"]),
@@ -154,6 +179,13 @@ PRESETS = {
         "recency_years": 5,
         "recency_min_pct": 80,
         "require_doi": True,
+        "scope_domains": ["medicine_health"],
+        "scope_keywords": [
+            "nursing education", "clinical education", "fundamentals of nursing", "critical care",
+            "emergency", "trauma", "community health", "occupational health", "mental health",
+            "holistic nursing", "geriatric", "family nursing", "maternity", "women's health",
+            "pediatric", "nursing policy", "legal nursing", "advanced practice", "nursing informatics",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -163,7 +195,7 @@ PRESETS = {
             ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
-    "upi_coelite": {
+        "upi_coelite": {
         "id": "upi_coelite",
         "name": "UPI — Journal of Computer Engineering, Electronics & IT (COELITE)",
         "publisher": "Universitas Pendidikan Indonesia (OJS / Elsevier-APA)",
@@ -180,6 +212,17 @@ PRESETS = {
         "recency_years": 5,
         "recency_min_pct": 80,
         "require_doi": True,
+        "scope_domains": ["computer_science", "engineering_physics"],
+        "scope_keywords": [
+            "computer engineering", "information and communication technology", "ict",
+            "artificial intelligence", "machine learning", "intelligent device",
+            "intelligent system", "control system", "robotic", "mechatronic",
+            "embedded system", "internet of things", "iot",
+            "virtual reality", "augmented reality", "mixed reality",
+            "computer vision", "image processing", "multimedia", "game technology",
+            "network security", "information security", "data science", "data mining",
+            "big data", "ubiquitous computing", "database",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -207,6 +250,15 @@ PRESETS = {
         "recency_min_pct": 80,
         "require_doi": True,
         "check_section_weights": True,
+        "scope_domains": ["engineering_physics", "computer_science"],
+        "scope_keywords": [
+            "error control coding", "channel coding", "cognitive radio", "software defined radio",
+            "optical communication", "fiber optic", "antenna", "wave propagation", "microwave", "radar",
+            "sonar", "satellite", "internet of things", "iot", "cellular", "modulation",
+            "routing protocol", "software-defined networking", "traffic engineering", "embedded system",
+            "system-on-a-chip", "rf circuit", "human-computer interaction", "big data",
+            "cloud computing", "mobile computing",
+        ],
         "required_sections": [
             ("abstract", ["abstract", "abstracts", "abstrak"]),
             ("introduction", ["introduction", "pendahuluan"]),
@@ -234,6 +286,12 @@ PRESETS = {
         "recency_min_pct": 80,
         "require_doi": True,
         "check_section_weights": True,
+        "scope_domains": ["engineering_physics", "computer_science"],
+        "scope_keywords": [
+            "mechatronic", "industrial automation", "robotic", "control system", "sensor",
+            "electrical machine", "image processing", "pattern recognition", "machine learning",
+            "multi-agent", "instrumentation", "measurement", "energy",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -260,6 +318,14 @@ PRESETS = {
         "recency_years": 5,
         "recency_min_pct": 80,
         "require_doi": True,
+        "scope_domains": [
+            "natural_sciences_math", "engineering_physics", "computer_science",
+            "agriculture_environment", "civil_architecture", "space_astronomy",
+        ],
+        "scope_keywords": [
+            "food", "biosystem", "bio system", "mathematics", "earth science", "space engineering",
+            "laborator", "basic science in engineering", "multimedia",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -287,6 +353,12 @@ PRESETS = {
         "recency_min_pct": 80,
         "require_doi": True,
         "check_section_weights": True,
+        "scope_domains": ["language_linguistics", "education"],
+        "scope_keywords": [
+            "language teaching", "language planning", "language testing", "curriculum",
+            "multilingual", "discourse analysis", "translation", "clinical linguistics",
+            "forensic linguistics", "literature",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -313,6 +385,12 @@ PRESETS = {
         "recency_years": 5,
         "recency_min_pct": 80,
         "require_doi": True,
+        "scope_domains": ["education"],
+        "scope_keywords": [
+            "educational technology", "curriculum development", "counseling", "science education",
+            "engineering education", "ict in education", "agriculture education",
+            "environmental science education", "learning media",
+        ],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -339,6 +417,12 @@ PRESETS = {
         "recency_years": 5,
         "recency_min_pct": 80,
         "require_doi": True,
+        "scope_domains": ["economics_business", "accounting_finance", "computer_science"],
+        "scope_keywords": [
+            "marketing management", "human resource", "financial management", "strategic management",
+            "entrepreneurship", "software engineering", "data mining", "internet of things",
+            "multimedia", "game", "database", "data science",
+        ],
         "required_sections": [
             ("abstract", ["abstract", "abstrak"]),
             ("introduction", ["introduction", "pendahuluan"]),
@@ -362,6 +446,7 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        "scope_domains": ["engineering_physics", "computer_science"],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -385,6 +470,7 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        "scope_domains": ["computer_science"],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -408,6 +494,7 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        "scope_domains": ["any"],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -431,6 +518,7 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        "scope_domains": ["computer_science"],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -454,6 +542,7 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        "scope_domains": ["any"],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -477,6 +566,7 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
+        "scope_domains": ["economics_business", "accounting_finance", "education"],
         "required_sections": [
             ("abstract", ["abstract"]),
             ("introduction", ["introduction"]),
@@ -490,4 +580,4 @@ PRESETS = {
 
 
 def get_preset(preset_id: str) -> dict:
-    return PRESETS.get(preset_id, PRESETS["jurnal_pencerahan"])
+    return PRESETS.get(preset_id, PRESETS["jurnal_pencerahan"]) 

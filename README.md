@@ -81,3 +81,5 @@ If you want to change the visual design, colors, dropdowns, checkboxes, or email
 
 * **`backend/sample_bad_paper.docx`** — Sample draft with intentional errors (wrong abstract length, missing sections, outdated references, missing DOIs) to test **Round 1**.
 * **`backend/sample_fixed_paper.docx`** — Corrected version of the same manuscript to test **`+ Upload R2`** and demonstrate score improvement.
+
+//git add . && git commit -m "update" && git push//
