@@ -1087,17 +1087,12 @@ def audit_docx(
     # =========================================================
     # BLOCK 3.5: CONTENT (RESEARCH GAP + JOURNAL SCOPE)
     # =========================================================
+    gap_kwargs = {}
     if _has_param(check_research_gap, "abstract_text"):
-        issues.extend(
-            check_research_gap(
-                paragraphs,
-                section_positions,
-                ref_start_idx,
-                abstract_text=abstract_text,
-            )
-        )
-    else:
-        issues.extend(check_research_gap(paragraphs, section_positions, ref_start_idx))
+        gap_kwargs["abstract_text"] = abstract_text
+    if _has_param(check_research_gap, "preset"):
+        gap_kwargs["preset"] = preset
+    issues.extend(check_research_gap(paragraphs, section_positions, ref_start_idx, **gap_kwargs))
 
     if _has_param(check_scope, "abstract_text"):
         issues.extend(check_scope(paragraphs, preset, abstract_text=abstract_text))
@@ -1111,6 +1106,11 @@ def audit_docx(
     ref_part = paragraphs[ref_start_idx:] if ref_start_idx < len(paragraphs) else []
 
     if is_pdf and ref_part:
+        ref_part = [
+            ln.strip()
+            for ln in ref_part
+            if ln.strip() and not re.fullmatch(r"\d{1,3}", ln.strip())
+        ]
         new_ref_re = re.compile(
             r"^(?:\[\d+\]"
             r"|\d+\.\s+[A-ZÀ-ÖØ-Þ]"
