@@ -80,6 +80,17 @@ def format_reference_example(csl_filename: str) -> str:
     return "".join(str(item) for item in bibliography.bibliography()).strip()
 
 
+def _extract_ref_year(entry: str) -> int | None:
+    """Извлекает ровно один год публикации на библиографическую запись."""
+    # Сначала ищем год в скобках: (2024), (2024a), (2024, May)
+    m = re.search(r"\(((?:19|20)\d{2})[a-z]?(?:[,\s][^)]*)?\)", entry)
+    if m:
+        return int(m.group(1))
+    # Если скобок нет (например, закон или нестандартный стиль) — первое вхождение
+    m = re.search(r"\b((?:19|20)\d{2})\b", entry)
+    return int(m.group(1)) if m else None
+
+
 def check_citations(
     body_paragraphs: list[str],
     reference_lines: list[str],
@@ -119,9 +130,9 @@ def check_citations(
         })
         return issues
 
-    # 1. Literature Recency Check
+    # 1. Literature Recency Check (one publication year per entry)
     current_year = datetime.now().year
-    years = [int(y) for y in re.findall(r"\b(19\d{2}|20\d{2})\b", "\n".join(clean_refs))]
+    years = [y for r in clean_refs if (y := _extract_ref_year(r)) is not None]
     recent_years = [y for y in years if y >= current_year - recency_years]
     doi_count = sum(1 for r in clean_refs if "doi.org" in r.lower() or "doi:" in r.lower())
 
