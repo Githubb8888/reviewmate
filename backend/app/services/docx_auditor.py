@@ -73,6 +73,23 @@ def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
         "page_count": None,
     }
 
+
+def _extract_email(text: str) -> str:
+    for m in re.finditer(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", text):
+        candidate = m.group(0).rstrip(".-")
+        local, _, domain = candidate.partition("@")
+        labels = [l for l in domain.split(".") if l]
+        if len(labels) < 2:
+            continue
+        # a footnote digit glued to the TLD (edu1, com2, ac.id3) is not part of the address
+        tld = re.sub(r"\d+$", "", labels[-1])
+        if len(tld) < 2 or not tld.isalpha():
+            continue
+        labels[-1] = tld
+        return f"{local}@{'.'.join(labels)}"
+    return ""
+
+
 def audit_docx(
     content: bytes,
     filename: str,
@@ -159,8 +176,7 @@ def audit_docx(
         })
 
     # 3. Affiliation, Email, ORCID iD & Double-Blind Metadata Check
-    emails = re.findall(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", header_block)
-    author_email = emails[0] if emails else ""
+    author_email = _extract_email(header_block)
     has_affiliation = bool(
         re.search(
             r"\b(university|universitas|institut|institute|department|departemen|faculty|fakultas|college|sekolah tinggi)\b",
@@ -409,6 +425,20 @@ def audit_docx(
                 break
         if not found:
             missing_sections.append(aliases[0].title())
+
+    # Reject files that are clearly not journal articles (e.g. interview transcripts, forms, reports)
+    found_count = len(section_positions)
+    total_required = len(preset["required_sections"])
+    if found_count < 3:
+        found_names = ", ".join(k.title() for k in section_positions) or "none"
+        raise ValueError(
+            f"Rejected: this file does not look like a journal article. "
+            f"Only {found_count} of {total_required} required sections were found "
+            f"(found: {found_names}; missing: {', '.join(missing_sections)}). "
+            "ReviewMate audits research manuscripts with headings such as Abstract, Introduction, "
+            "Method, Results, Conclusion and References. Interview transcripts, reports and forms "
+            "cannot be audited."
+        )
 
     if missing_sections:
         issues.append({
@@ -750,6 +780,7 @@ def audit_docx(
     # =========================================================
     issues.extend(check_research_gap(paragraphs, section_positions, ref_start_idx))
     issues.extend(check_scope(paragraphs, preset))
+
     # =========================================================
     # BLOCK 4: BIBLIOGRAPHY & CITATION INTEGRITY
     # =========================================================
@@ -768,6 +799,7 @@ def audit_docx(
 
     citation_issues = check_citations(body_part, ref_part, preset)
     issues.extend(citation_issues)
+
     # =========================================================
     # COMPUTE READINESS INDEX (0–100%) ACROSS ALL CATEGORIES
     # =========================================================

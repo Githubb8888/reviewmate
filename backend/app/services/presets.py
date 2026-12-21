@@ -144,7 +144,6 @@ PRESETS = {
         "title_require_all_caps": False,
         "recency_years": 5,
         "recency_min_pct": 50,
-        # NOTE: scope text from portal belongs to JATIKOM (Jurnal Aplikasi dan Teori Ilmu Komputer)
         "scope_domains": ["computer_science"],
         "scope_keywords": [
             "bioinformatics", "biometric", "computer network", "computer vision", "multimedia retrieval",
@@ -195,7 +194,7 @@ PRESETS = {
             ("references", ["references", "reference", "daftar pustaka"]),
         ],
     },
-        "upi_coelite": {
+    "upi_coelite": {
         "id": "upi_coelite",
         "name": "UPI — Journal of Computer Engineering, Electronics & IT (COELITE)",
         "publisher": "Universitas Pendidikan Indonesia (OJS / Elsevier-APA)",
@@ -354,6 +353,8 @@ PRESETS = {
         "require_doi": True,
         "check_section_weights": True,
         "scope_domains": ["language_linguistics", "education"],
+        "scope_core_domains": ["language_linguistics"],
+        "scope_min_hits": 2,
         "scope_keywords": [
             "language teaching", "language planning", "language testing", "curriculum",
             "multilingual", "discourse analysis", "translation", "clinical linguistics",
@@ -580,4 +581,4 @@ PRESETS = {
 
 
 def get_preset(preset_id: str) -> dict:
-    return PRESETS.get(preset_id, PRESETS["jurnal_pencerahan"]) 
+    return PRESETS.get(preset_id, PRESETS["jurnal_pencerahan"])

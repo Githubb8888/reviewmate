@@ -200,6 +200,11 @@ def _count_terms(text: str, terms) -> int:
     return total
 
 
+def _distinct_terms(text: str, terms) -> int:
+    """How many DIFFERENT terms occur at least once (repeating one word does not help)."""
+    return sum(1 for term in set(t.lower() for t in terms) if re.search(r"\b" + re.escape(term), text))
+
+
 def _manuscript_sample(paragraphs) -> str:
     """Title x3 + first ~35 paragraphs (abstract, keywords, introduction)."""
     title = paragraphs[0] if paragraphs else ""
@@ -225,36 +230,56 @@ def check_scope(paragraphs, preset) -> list:
     best_other_name, best_other_hits = max(other.items(), key=lambda kv: kv[1], default=("", 0))
 
     journal_label = preset.get("name", "this journal")
+    severity = None
     if best_other_hits >= 6 and journal_hits <= max(1, best_other_hits * 0.15):
         severity = "critical"
     elif best_other_hits >= 6 and journal_hits < best_other_hits * 0.4:
         severity = "warning"
     elif journal_hits == 0 and best_other_hits < 6:
         severity = "warning"  # too little text to confirm the topic
-    else:
+
+    if severity:
+        pretty = best_other_name.replace("_", " ")
+        if best_other_hits >= 6:
+            title = f"Possible out-of-scope manuscript: content looks like '{pretty}' ({best_other_hits} terms) vs {journal_hits} for this journal"
+            detail = f"The title, abstract and introduction are dominated by '{pretty}' vocabulary, while {journal_label} covers a different field."
+        else:
+            title = "Could not confirm that the topic matches the journal's focus & scope"
+            detail = "Almost no scope-related terms were found in the title, abstract and introduction."
         return [{
-            "id": "scope_ok",
+            "id": "scope_mismatch",
             "category": "scope",
-            "severity": "passed",
-            "title": "Topic matches the journal's focus & scope",
-            "detail": f"Detected {journal_hits} scope-related terms in title, abstract and introduction.",
-            "suggestion_en": "",
-            "suggestion_id": "",
+            "severity": severity,
+            "title": title,
+            "detail": detail,
+            "suggestion_en": "Please confirm the manuscript falls within the journal's Focus & Scope, or submit it to a more suitable journal. Make the link to the journal's field explicit in the title, abstract and keywords.",
+            "suggestion_id": "Mohon pastikan naskah sesuai dengan Fokus & Ruang Lingkup jurnal, atau kirimkan ke jurnal yang lebih sesuai. Pertegas kaitannya dengan bidang jurnal pada judul, abstrak, dan kata kunci.",
         }]
 
-    pretty = best_other_name.replace("_", " ")
-    if best_other_hits >= 6:
-        title = f"Possible out-of-scope manuscript: content looks like '{pretty}' ({best_other_hits} terms) vs {journal_hits} for this journal"
-        detail = f"The title, abstract and introduction are dominated by '{pretty}' vocabulary, while {journal_label} covers a different field."
-    else:
-        title = "Could not confirm that the topic matches the journal's focus & scope"
-        detail = "Almost no scope-related terms were found in the title, abstract and introduction."
+    # --- Narrow-topic check: broad field matches, but are there journal-SPECIFIC terms? ---
+    min_hits = int(preset.get("scope_min_hits") or 0)
+    if min_hits > 0:
+        specific_terms = list(extra_terms)
+        for d in preset.get("scope_core_domains", []):
+            specific_terms.extend(DOMAIN_LEXICON.get(d, []))
+        specific_hits = _distinct_terms(sample, specific_terms)
+        if specific_hits < min_hits:
+            return [{
+                "id": "scope_narrow_mismatch",
+                "category": "scope",
+                "severity": "warning",
+                "title": f"Topic is in the right broad field but not in this journal's specific focus ({specific_hits} of {min_hits} required journal-specific terms found)",
+                "detail": f"The title, abstract and introduction contain too few terms from the specific focus of {journal_label}.",
+                "suggestion_en": "Please make the connection to the journal's specific focus explicit in the title, abstract, keywords and introduction, or choose a closer-matching journal.",
+                "suggestion_id": "Mohon pertegas kaitan naskah dengan fokus spesifik jurnal pada judul, abstrak, kata kunci, dan pendahuluan, atau pilih jurnal yang lebih sesuai.",
+            }]
+
     return [{
-        "id": "scope_mismatch",
+        "id": "scope_ok",
         "category": "scope",
-        "severity": severity,
-        "title": title,
-        "detail": detail,
-        "suggestion_en": "Please confirm the manuscript falls within the journal's Focus & Scope, or submit it to a more suitable journal. Make the link to the journal's field explicit in the title, abstract and keywords.",
-        "suggestion_id": "Mohon pastikan naskah sesuai dengan Fokus & Ruang Lingkup jurnal, atau kirimkan ke jurnal yang lebih sesuai. Pertegas kaitannya dengan bidang jurnal pada judul, abstrak, dan kata kunci.",
+        "severity": "passed",
+        "title": "Topic matches the journal's focus & scope",
+        "detail": f"Detected {journal_hits} scope-related terms in title, abstract and introduction.",
+        "suggestion_en": "",
+        "suggestion_id": "",
     }]
