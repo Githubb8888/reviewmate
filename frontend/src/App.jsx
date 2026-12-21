@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   loginUser,
   registerUser,
@@ -91,17 +91,66 @@ export default function App() {
   const [activeManuscript, setActiveManuscript] = useState(null);
   const [selectedIssueIds, setSelectedIssueIds] = useState([]);
   const [revisionTarget, setRevisionTarget] = useState(null);
+  const [recentUpload, setRecentUpload] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const notify = (type, text) => {
+  const registryRef = useRef(null);
+  const detailRef = useRef(null);
+  const bannerTimerRef = useRef(null);
+
+  const notify = useCallback((type, text) => {
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     setBanner({ type, text });
-    setTimeout(() => setBanner(null), 5000);
+    bannerTimerRef.current = setTimeout(() => setBanner(null), 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
+
+  const closeActive = useCallback(() => {
+    setActiveManuscript(null);
+    setSelectedIssueIds([]);
+  }, []);
+
+  const scrollToRegistry = () => {
+    setTimeout(() => {
+      registryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
   };
 
+  const scrollToDetail = () => {
+    setTimeout(() => {
+      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
+
+  // Закрытие открытой панели отчёта по нажатию Esc
+  useEffect(() => {
+    if (!activeManuscript) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        closeActive();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeManuscript, closeActive]);
+
   const selectManuscriptWithDefaults = (m) => {
+    // Повторный клик по уже открытой статье убирает панель с главного вида
+    if (activeManuscript?.id === m?.id) {
+      closeActive();
+      scrollToRegistry();
+      return;
+    }
+
     setActiveManuscript(m);
+    setRecentUpload(null);
     const latest = m?.rounds?.[m.rounds.length - 1];
-    if (latest) {
+    if (latest?.issues) {
       const actionable = latest.issues
         .filter((i) => i.severity !== "passed")
         .map((i) => i.id);
@@ -109,24 +158,25 @@ export default function App() {
     } else {
       setSelectedIssueIds([]);
     }
+    scrollToDetail();
   };
 
-  const loadRegistry = useCallback(async (targetPage = 1) => {
-    setListLoading(true);
-    try {
-      const { items, total } = await fetchManuscripts(targetPage, 10);
-      setManuscripts(items);
-      setTotalManuscripts(total);
-      setPage(targetPage);
-      if (items.length > 0) {
-        setActiveManuscript((prev) => prev || items[0]);
+  const loadRegistry = useCallback(
+    async (targetPage = 1) => {
+      setListLoading(true);
+      try {
+        const { items, total } = await fetchManuscripts(targetPage, 10);
+        setManuscripts(items);
+        setTotalManuscripts(total);
+        setPage(targetPage);
+      } catch (err) {
+        notify("error", err.message);
+      } finally {
+        setListLoading(false);
       }
-    } catch (err) {
-      notify("error", err.message);
-    } finally {
-      setListLoading(false);
-    }
-  }, []);
+    },
+    [notify]
+  );
 
   useEffect(() => {
     checkHealth()
@@ -184,7 +234,9 @@ export default function App() {
     localStorage.removeItem("rm_editor");
     setEditor(null);
     setManuscripts([]);
-    setActiveManuscript(null);
+    closeActive();
+    setRevisionTarget(null);
+    setRecentUpload(null);
     notify("success", "Signed out.");
   };
 
@@ -206,8 +258,14 @@ export default function App() {
       ]);
       setRevisionTarget(null);
       await loadRegistry(1);
-      selectManuscriptWithDefaults(updatedManuscript);
-      notify("success", `Preflight audit completed (${updatedManuscript.decision}).`);
+      // После проверки не оставляем карточку висеть наверху — отправляем в реестр ниже
+      closeActive();
+      setRecentUpload(updatedManuscript);
+      notify(
+        "success",
+        `Preflight audit completed (${updatedManuscript.decision}). Added to the registry below — click the row to review.`
+      );
+      scrollToRegistry();
     } catch (err) {
       notify("error", err.message);
     } finally {
@@ -223,10 +281,11 @@ export default function App() {
 
   const handleSaveDecision = async (id, status, notes) => {
     try {
-      const updated = await saveDecision(id, status, notes);
+      await saveDecision(id, status, notes);
       await loadRegistry(page);
-      setActiveManuscript(updated);
+      closeActive();
       notify("success", "Editorial verdict and notes saved to PostgreSQL.");
+      scrollToRegistry();
     } catch (err) {
       notify("error", err.message);
     }
@@ -238,7 +297,10 @@ export default function App() {
       await deleteManuscript(id);
       await loadRegistry(page);
       if (activeManuscript?.id === id) {
-        setActiveManuscript(null);
+        closeActive();
+      }
+      if (recentUpload?.id === id) {
+        setRecentUpload(null);
       }
       notify("success", "Manuscript record removed.");
     } catch (err) {
@@ -462,63 +524,143 @@ export default function App() {
             />
 
             {activeManuscript && (
-              <div className="split-grid">
-                <AuditReport
-                  manuscript={activeManuscript}
-                  selectedIssueIds={selectedIssueIds}
-                  onToggleIssue={handleToggleIssue}
-                />
-                <EmailComposer
-                  manuscript={activeManuscript}
-                  selectedIssueIds={selectedIssueIds}
-                  onSaveDecision={handleSaveDecision}
-                />
+              <div ref={detailRef} style={{ scrollMarginTop: "16px", marginBottom: "18px" }}>
+                <div
+                  className="card"
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "12px",
+                    flexWrap: "wrap",
+                    padding: "10px 14px",
+                    marginBottom: "12px",
+                    background: "#f7f4ec",
+                    borderLeft: "4px solid #a87c1e",
+                  }}
+                >
+                  <div style={{ fontSize: "13px", color: "var(--navy)" }}>
+                    <strong>Reviewing:</strong> {activeManuscript.title}
+                    <span style={{ color: "var(--muted)", marginLeft: "8px" }}>
+                      (Round {activeManuscript.rounds?.length || 1} • click row again or press Esc to hide)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      closeActive();
+                      scrollToRegistry();
+                    }}
+                    style={{ padding: "5px 10px", fontSize: "12px" }}
+                  >
+                    ✕ Close Review
+                  </button>
+                </div>
+
+                <div className="split-grid">
+                  <AuditReport
+                    manuscript={activeManuscript}
+                    selectedIssueIds={selectedIssueIds}
+                    onToggleIssue={handleToggleIssue}
+                  />
+                  <EmailComposer
+                    manuscript={activeManuscript}
+                    selectedIssueIds={selectedIssueIds}
+                    onSaveDecision={handleSaveDecision}
+                  />
+                </div>
               </div>
             )}
 
-            {listLoading ? (
-              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "22px" }}>
-                Loading your manuscript registry...
-              </div>
-            ) : manuscripts.length === 0 ? (
-              <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "24px" }}>
-                No manuscripts in your desk yet. Upload a .docx or .pdf manuscript above to start Round 1.
-              </div>
-            ) : (
-              <>
-                <HistoryTable
-                  manuscripts={manuscripts}
-                  activeId={activeManuscript?.id}
-                  onSelect={selectManuscriptWithDefaults}
-                  onUploadNewRound={(m) => {
-                    setRevisionTarget(m);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
+            <div ref={registryRef} style={{ scrollMarginTop: "16px" }}>
+              {recentUpload && !activeManuscript && (
+                <div
+                  style={{
+                    padding: "10px 14px",
+                    borderRadius: "3px",
+                    marginBottom: "12px",
+                    fontSize: "13px",
+                    background: "#f7f4ec",
+                    border: "1px solid #d6c596",
+                    borderLeft: "4px solid #a87c1e",
+                    color: "var(--navy)",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "12px",
+                    flexWrap: "wrap",
                   }}
-                  onDelete={handleDelete}
-                />
-                {totalPages > 1 && (
-                  <div style={{ display: "flex", justifyContent: "center", gap: "10px", marginTop: "12px", alignItems: "center" }}>
+                >
+                  <span>
+                    <strong>New audit saved below:</strong> {recentUpload.title} ({recentUpload.decision})
+                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <button
-                      className="btn btn-secondary"
-                      disabled={page <= 1}
-                      onClick={() => loadRegistry(page - 1)}
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => selectManuscriptWithDefaults(recentUpload)}
+                      style={{ padding: "5px 10px", fontSize: "12px" }}
                     >
-                      Previous
+                      Open Review
                     </button>
-                    <span style={{ fontSize: "13px", fontWeight: 600 }}>
-                      Page {page} of {totalPages} ({totalManuscripts} records)
-                    </span>
                     <button
-                      className="btn btn-secondary"
-                      disabled={page >= totalPages}
-                      onClick={() => loadRegistry(page + 1)}
+                      type="button"
+                      onClick={() => setRecentUpload(null)}
+                      style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700 }}
+                      aria-label="Dismiss notice"
                     >
-                      Next
+                      ✕
                     </button>
                   </div>
-                )}
-              </>
-            )}
+                </div>
+              )}
+
+              {listLoading ? (
+                <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "22px" }}>
+                  Loading your manuscript registry...
+                </div>
+              ) : manuscripts.length === 0 ? (
+                <div className="card" style={{ textAlign: "center", color: "var(--muted)", padding: "24px" }}>
+                  No manuscripts in your desk yet. Upload a .docx or .pdf manuscript above to start Round 1.
+                </div>
+              ) : (
+                <>
+                  <HistoryTable
+                    manuscripts={manuscripts}
+                    activeId={activeManuscript?.id}
+                    onSelect={selectManuscriptWithDefaults}
+                    onUploadNewRound={(m) => {
+                      setRevisionTarget(m);
+                      closeActive();
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    onDelete={handleDelete}
+                  />
+                  {totalPages > 1 && (
+                    <div style={{ display: "flex", justifyContent: "center", gap: "10px", marginTop: "12px", alignItems: "center" }}>
+                      <button
+                        className="btn btn-secondary"
+                        disabled={page <= 1}
+                        onClick={() => loadRegistry(page - 1)}
+                      >
+                        Previous
+                      </button>
+                      <span style={{ fontSize: "13px", fontWeight: 600 }}>
+                        Page {page} of {totalPages} ({totalManuscripts} records)
+                      </span>
+                      <button
+                        className="btn btn-secondary"
+                        disabled={page >= totalPages}
+                        onClick={() => loadRegistry(page + 1)}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </>
         )}
       </main>
