@@ -234,7 +234,9 @@ def _check_spelling_en(
 
         cleaned = re.sub(r"https?://\S+|doi:\S+|\S+@\S+", " ", p, flags=re.I)
 
-        for tok in re.findall(r"\b[a-zA-Z]{4,}\b", cleaned):
+        for tok in re.findall(r"\b[a-zA-Z]+(?:-[a-zA-Z]+)*\b", cleaned):
+            if "-" in tok or len(tok) < 4:
+                continue
             if tok.isupper() or tok[0].isupper():
                 continue
             low = tok.lower()
@@ -254,28 +256,17 @@ def _check_spelling_en(
                 continue
             suggestion = _SPELL_EN.correction(word)
             label = f"{word} → {suggestion}" if suggestion and suggestion != word else word
-
             page_num = None
-            snippet = _make_snippet(word_context.get(word, ""), word)
             if page_map:
                 word_re = re.compile(rf"\b{re.escape(word)}\b", re.I)
                 for pg, txt in page_map:
                     if word_re.search(txt):
                         page_num = pg
-                        snippet = _make_snippet(txt, word)
                         break
-
-            if page_num is not None:
-                results.append(f'{label} (p. {page_num}: "{snippet}")')
-            elif snippet:
-                results.append(f'{label} ("{snippet}")')
-            else:
-                results.append(label)
-
+            results.append(f"{label} (p. {page_num})" if page_num is not None else label)
             if len(results) >= limit:
                 break
     return results
-
 
 def _has_param(fn, name: str) -> bool:
     try:
