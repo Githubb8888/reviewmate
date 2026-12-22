@@ -1,4 +1,3 @@
-import inspect
 import io
 import re
 from collections import Counter
@@ -11,158 +10,49 @@ from app.services.citation_checker import check_citations
 from app.services.scope_checker import check_research_gap, check_scope
 
 
-# Indonesian headings recognized for every preset. Matched only as a whole line
-# (or with an explicit colon), so body sentences such as "Hasil kajian menunjukkan ..."
-# are not mistaken for headings.
+# Indonesian headings recognized for every preset. Matched only as a whole line,
+# so body sentences such as "Hasil kajian menunjukkan ..." are not taken as headings.
 INDONESIAN_HEADINGS = {
     "abstract": {"abstrak"},
     "introduction": {"pendahuluan"},
     "method": {"metode", "metode penelitian", "metodologi", "metodologi penelitian"},
     "results": {"hasil", "hasil penelitian", "hasil dan pembahasan"},
-    "conclusion": {
-        "simpulan",
-        "kesimpulan",
-        "simpulan dan saran",
-        "kesimpulan dan saran",
-        "simpulan dan rekomendasi",
-        "kesimpulan dan rekomendasi",
-    },
+    "conclusion": {"simpulan", "kesimpulan", "simpulan dan saran", "kesimpulan dan saran",
+                   "simpulan dan rekomendasi", "kesimpulan dan rekomendasi"},
     "references": {"daftar pustaka", "daftar rujukan"},
 }
 
-_HEADER_NON_TITLE_RE = re.compile(
-    r"\b(jl\.|jalan|street|st\.|ave\.|no\.|university|universitas|institut|institute|"
-    r"department|departemen|faculty|fakultas|college|sekolah tinggi|program studi|"
-    r"prodi|jurusan|abstract|abstrak|keywords|kata kunci)\b|@",
-    re.I,
-)
-
-_TITLE_CONNECTORS = {
-    "OF", "IN", "ON", "FOR", "TO", "AND", "OR", "WITH", "THE", "A", "AN",
-    "BY", "FROM", "AT", "AS", "USING", "BASED", "VIA", "INTO", "OVER",
-    "DI", "KE", "DARI", "DAN", "ATAU", "PADA", "UNTUK", "DALAM",
-    "TERHADAP", "DENGAN", "MELALUI",
-}
-
-_BOILERPLATE_LINE_RE = re.compile(
-    r"^(research article|original article|original research|review article|"
-    r"editorial|vol\.|volume\s+\d|issn|e-?issn|p-?issn|doi\s*:)",
-    re.I,
-)
-
-_HEADING_KW_RE = re.compile(
-    r"\b(introduction|pendahuluan|literature|tinjauan|method|methodology|metode|"
-    r"result|hasil|finding|discussion|pembahasan|conclusion|kesimpulan|simpulan|"
-    r"reference|daftar pustaka|acknowledg|ucapan|framework|kerangka|background|"
-    r"latar|overview|related|system|design|implementation|evaluation|experiment|"
-    r"testing|pengujian|analisis|analysis|saran)\b",
-    re.I,
-)
-
-
-def _has_param(fn, name: str) -> bool:
-    try:
-        return name in inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-
 
 def _clean_heading(line: str) -> str:
-    return (
-        re.sub(r"^(?:\d+|[ivxlc]+|[a-h])[\.\)]\s*", "", line.strip(), flags=re.I)
-        .lower()
-        .strip(" :.-–—")
-    )
+    return re.sub(r"^([\dIVX]+|[A-H])[\.\)]\s*", "", line.strip(), flags=re.I).lower().strip(" :.-")
 
 
-def _find_section(paragraphs: list[str], sec_key: str, aliases: list[str]) -> int | None:
-    aliases_low = {a.lower() for a in aliases}
-    exact = aliases_low | INDONESIAN_HEADINGS.get(sec_key, set())
+def _find_section(paragraphs: list, sec_key: str, aliases: list) -> int | None:
     cleaned = [_clean_heading(p) for p in paragraphs]
-
+    exact = set(aliases) | INDONESIAN_HEADINGS.get(sec_key, set())
     for idx, line in enumerate(cleaned):
         if line in exact:
             return idx
-
-    for idx, (raw, line) in enumerate(zip(paragraphs, cleaned)):
-        if sec_key == "abstract":
-            if any(re.match(rf"^{re.escape(a)}\s*[:\-–—]", line) for a in exact):
-                return idx
-        else:
-            word_count = len(raw.split())
-            if word_count > 8:
-                continue
-            if any(line.startswith(a + ":") for a in exact):
-                return idx
-            if (
-                word_count <= 6
-                and not raw.rstrip().endswith(".")
-                and any(line.startswith(a + " ") for a in aliases_low)
-            ):
-                return idx
+    for idx, line in enumerate(cleaned):
+        if any(line.startswith(a + " ") or line.startswith(a + ":") for a in aliases):
+            return idx
     return None
 
 
 def _has_vertical_table_borders(table) -> bool:
     tblPr = table._tbl.tblPr
-    if tblPr is not None:
-        borders = tblPr.find(qn("w:tblBorders"))
-        if borders is not None:
-            for side in ("w:left", "w:right", "w:start", "w:end", "w:insideV"):
-                el = borders.find(qn(side))
-                if el is not None and el.get(qn("w:val")) not in (None, "none", "nil"):
-                    return True
-
-    for row in table.rows:
-        for cell in row.cells:
-            tcPr = cell._tc.tcPr
-            if tcPr is None:
-                continue
-            tc_borders = tcPr.find(qn("w:tcBorders"))
-            if tc_borders is None:
-                continue
-            for side in ("w:left", "w:right", "w:start", "w:end"):
-                el = tc_borders.find(qn(side))
-                if el is not None and el.get(qn("w:val")) not in (None, "none", "nil"):
-                    return True
+    if tblPr is None:
+        return False
+    borders = tblPr.find(qn("w:tblBorders"))
+    if borders is None:
+        return False
+    for side in ("w:left", "w:right", "w:insideV"):
+        el = borders.find(qn(side))
+        if el is not None:
+            val = el.get(qn("w:val"))
+            if val not in (None, "none", "nil"):
+                return True
     return False
-
-
-def _resolve_style_prop(style, attr: str):
-    cur = style
-    for _ in range(6):
-        if cur is None:
-            return None
-        val = getattr(cur.font, attr, None)
-        if val is not None:
-            return val
-        cur = getattr(cur, "base_style", None)
-    return None
-
-
-def _extract_caption_numbers(paragraphs: list[str], kind: str) -> list[int]:
-    if kind == "table":
-        label_re = r"(?:Table|Tabel)"
-        prose_verb_re = r"\b(?:shows?|presents?|summarizes?|lists?|illustrates?|depicts?|displays?|compares?|reports?|is|are|was|were)\b"
-    else:
-        label_re = r"(?:Figure|Fig\.|Gambar)"
-        prose_verb_re = r"\b(?:shows?|presents?|illustrates?|depicts?|displays?|demonstrates?|compares?|is|are|was|were)\b"
-
-    strict_pat = re.compile(rf"^{label_re}\s+(\d+)\s*[:.\-–—]", re.I)
-    loose_pat = re.compile(rf"^{label_re}\s+(\d+)\b", re.I)
-    verb_pat = re.compile(prose_verb_re, re.I)
-
-    nums = []
-    for p in paragraphs:
-        s = p.strip()
-        m = strict_pat.match(s)
-        if m:
-            nums.append(int(m.group(1)))
-            continue
-        m = loose_pat.match(s)
-        if m and len(s.split()) <= 20 and not verb_pat.search(s):
-            nums.append(int(m.group(1)))
-    return sorted(set(nums))
 
 
 def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
@@ -181,9 +71,9 @@ def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
                 if cleaned:
                     paragraphs.append(cleaned)
 
-        # Some exports (e.g. Google Docs) make pypdf emit empty text or one word per line.
+        # Some exports (e.g. Google Docs) make pypdf emit one word per line.
         # Only then re-read the text with PDFium, which keeps lines and columns.
-        if not paragraphs or sum(len(p.split()) for p in paragraphs) / len(paragraphs) < 3:
+        if paragraphs and sum(len(p.split()) for p in paragraphs) / len(paragraphs) < 3:
             pdf = pdfium.PdfDocument(file_bytes)
             paragraphs = [
                 line.strip()
@@ -252,22 +142,6 @@ def _extract_email(text: str) -> str:
     return ""
 
 
-def _clean_author_line(text: str) -> str:
-    # Убираем юникод-надстрочные цифры и символы сносок (*, †, ‡, §, ¶)
-    s = re.sub(r"[¹²³⁴⁵⁶⁷⁸⁹⁰*†‡§¶]+", "", text)
-    # Убираем номера аффилиаций у фамилий: "Hermawan1, Cahyadi2,3, Somad5" -> "Hermawan, Cahyadi, Somad"
-    s = re.sub(
-        r"(?<=[A-Za-zÀ-öø-ÿ.'’])\s*\d{1,2}(?:\s*[,;\-–]\s*\d{1,2})*(?=\s*[,;&]|\s*$|\s+(?:and|dan)\b|\s+[A-Za-zÀ-ÖØ-Þ])",
-        "",
-        s,
-        flags=re.I,
-    )
-    s = re.sub(r"\s*,\s*", ", ", s)
-    s = re.sub(r"(?:,\s*){2,}", ", ", s)
-    s = re.sub(r"\s{2,}", " ", s)
-    return s.strip(" ,;") or text.strip()
-
-
 def audit_docx(
     content: bytes,
     filename: str,
@@ -275,11 +149,9 @@ def audit_docx(
     csl_file: str | None = None,
     custom_preset: dict | None = None,
 ) -> dict:
-    base_preset = get_preset(preset_id)
-    preset = {**base_preset, **custom_preset} if custom_preset else dict(base_preset)
+    preset = dict(custom_preset if custom_preset else get_preset(preset_id))
     if csl_file:
         preset["csl_file"] = csl_file
-
     parsed = _extract_document_data(content, filename)
     is_pdf = parsed["is_pdf"]
     paragraphs = parsed["paragraphs"]
@@ -295,69 +167,34 @@ def audit_docx(
             "title": f"PDF text & geometry layer extracted ({parsed['page_count']} pages)",
             "detail": "Auditing page dimensions, double-blind metadata, IMRAD hierarchy, and citations.",
             "suggestion_en": "",
-            "suggestion_id": "",
+            "suggestion_id": ""
         })
 
     # =========================================================
     # BLOCK 1: METADATA, HEADER & DOUBLE-BLIND COMPLIANCE
     # =========================================================
-    # Skip leading boilerplate lines (e.g. "Research Article", "ISSN ...", "Vol. ...")
-    skipped = 0
-    while skipped < 4 and len(paragraphs) > 1 and _BOILERPLATE_LINE_RE.match(paragraphs[0].strip()):
-        paragraphs.pop(0)
-        skipped += 1
-
-    # An ALL-CAPS title wrapped over several PDF lines is one title, not title + author.
-    # Allows commas on the subtitle line when the preceding line ends with ":", while
-    # guarding against absorbing authors (digits/superscripts), affiliations, emails, or headers.
-    title_glues = 0
-    while (
-        is_pdf
-        and title_glues < 4
-        and len(paragraphs) > 1
-        and paragraphs[0].isupper()
-        and paragraphs[1].isupper()
-        and not paragraphs[1].startswith(("ABSTRA", "KEYWO", "KATA", "INTRO", "PENDAH"))
-        and not _HEADER_NON_TITLE_RE.search(paragraphs[1])
-        and not re.search(r"[\d@¹²³⁴⁵⁶⁷⁸⁹⁰]", paragraphs[1])
-        and (paragraphs[0].rstrip().endswith(":") or "," not in paragraphs[1])
-        and len(paragraphs[0].split()) + len(paragraphs[1].split()) <= 28
-    ):
-        next_is_affil = len(paragraphs) > 2 and bool(_HEADER_NON_TITLE_RE.search(paragraphs[2]))
-        prev_last = re.sub(r"[^A-Z]", "", paragraphs[0].split()[-1]) if paragraphs[0].split() else ""
-        if (
-            next_is_affil
-            and not paragraphs[0].rstrip().endswith(":")
-            and 1 <= len(paragraphs[1].split()) <= 4
-            and prev_last not in _TITLE_CONNECTORS
-        ):
-            break
+    # an ALL-CAPS title wrapped over several PDF lines is one title, not title + author
+    while is_pdf and len(paragraphs) > 1 and paragraphs[0].isupper() and paragraphs[1].isupper() \
+            and not paragraphs[1].startswith(("ABSTRA",)):
         paragraphs[0:2] = [f"{paragraphs[0]} {paragraphs[1]}"]
-        title_glues += 1
 
+    # wrapped title-case title: next line is plain words (no digits, commas, emails) and a byline follows
+    def _byline(t): return bool(re.search(r"\d|,|@", t))
+    if is_pdf and len(paragraphs) > 3 and not paragraphs[0].isupper() and not _byline(paragraphs[1]) and _byline(paragraphs[2]) \
+            and len(paragraphs[1].split()) <= 12 and not paragraphs[0].endswith((".", ":")) \
+            and not paragraphs[1].lower().startswith(("abstra", "universitas", "program", "fakultas")):
+        paragraphs[0:2] = [f"{paragraphs[0]} {paragraphs[1]}"]
     title = paragraphs[0] if paragraphs else filename
-
-    # A byline ending in a comma continues on the next line; names may also start with
-    # a footnote mark, e.g. "1, Nabila ...". Never glue affiliation/address/abstract lines.
-    byline_glues = 0
-    while (
-        byline_glues < 5
-        and len(paragraphs) > 2
-        and not _HEADER_NON_TITLE_RE.search(paragraphs[1])
-        and not _HEADER_NON_TITLE_RE.search(paragraphs[2])
-        and (paragraphs[1].rstrip().endswith(",") or re.match(r"^\d{0,2}\s*,", paragraphs[2]))
-    ):
-        rest = re.sub(r"^\d{1,2}(?=\s*,)", "", paragraphs[2]).strip()
-        if not rest:
-            paragraphs.pop(2)
-            continue
+    # a byline ending in a comma continues on the next line
+    # names may follow on lines that start with a footnote mark, e.g. "1, Nabila ..."
+    while len(paragraphs) > 2 and "@" not in paragraphs[2] and (
+            paragraphs[1].endswith(",") or re.match(r"\d{0,2}\s*,(\s*[A-Za-z]|\s*$)", paragraphs[2])):
+        rest = re.sub(r"^\d{1,2}(?=\s*,)", "", paragraphs[2])
         glue = "" if rest.startswith(",") else " "
-        paragraphs[1:3] = [paragraphs[1].rstrip() + glue + rest]
-        byline_glues += 1
-
+        paragraphs[1:3] = [paragraphs[1] + glue + rest]
     header_block = "\n".join(paragraphs[:14 if is_pdf else 10])
 
-    # 1. Manuscript Title Check (Length + ALL CAPS)
+    # 1. Manuscript Title Check (Length + ALL CAPS vs Title Case)
     title_words = title.split()
     max_title_words = preset.get("title_max_words", 20)
     require_all_caps = preset.get("title_require_all_caps", False)
@@ -370,7 +207,7 @@ def audit_docx(
             "title": f"Title word count ({len(title_words)} words) is too short (recommended 5–{max_title_words} words)",
             "detail": f"Academic titles should clearly describe the study scope within 5–{max_title_words} words.",
             "suggestion_en": f"Please expand the manuscript title to be descriptive while staying within {max_title_words} words.",
-            "suggestion_id": f"Mohon perjelas judul artikel agar lebih deskriptif namun tetap di bawah {max_title_words} kata.",
+            "suggestion_id": f"Mohon perjelas judul artikel agar lebih deskriptif namun tetap di bawah {max_title_words} kata."
         })
     elif len(title_words) > max_title_words:
         issues.append({
@@ -380,43 +217,13 @@ def audit_docx(
             "title": f"Title word count ({len(title_words)} words) exceeds limit (max {max_title_words} words)",
             "detail": f"Journal guidelines specify a concise title of up to {max_title_words} words.",
             "suggestion_en": f"Please revise the manuscript title to be concise and within the maximum limit of {max_title_words} words.",
-            "suggestion_id": f"Mohon ringkas judul artikel agar tidak melebihi batas maksimal {max_title_words} kata.",
+            "suggestion_id": f"Mohon ringkas judul artikel agar tidak melebihi batas maksimal {max_title_words} kata."
         })
 
-    if require_all_caps:
-        alpha_chars = [c for c in title if c.isalpha()]
-        if alpha_chars and not all(c.isupper() for c in alpha_chars):
-            issues.append({
-                "id": "meta_title_caps",
-                "category": "metadata",
-                "severity": "warning",
-                "title": "Title is not formatted in ALL CAPS",
-                "detail": f"{preset.get('name', 'This journal')} requires the manuscript title to be written in uppercase letters.",
-                "suggestion_en": "Please format the manuscript title in ALL CAPS according to the journal template.",
-                "suggestion_id": "Mohon ubah penulisan judul artikel menjadi HURUF KAPITAL SELURUHNYA sesuai template jurnal.",
-            })
-        elif alpha_chars:
-            issues.append({
-                "id": "meta_title_caps_ok",
-                "category": "metadata",
-                "severity": "passed",
-                "title": "Title capitalization complies with ALL CAPS rule",
-                "detail": "All alphabetical characters in the title are uppercase.",
-                "suggestion_en": "",
-                "suggestion_id": "",
-            })
-
-    # 2. Author Byline Check (skip affiliation/street lines so 'Jl. Dr. Setiabudhi' never triggers)
-    author_line = _clean_author_line(paragraphs[1]) if len(paragraphs) > 1 else "Unknown Author"
-    author_candidate_lines = [
-        line for line in paragraphs[1 : min(len(paragraphs), 7)]
-        if not _HEADER_NON_TITLE_RE.search(line)
-    ]
-    author_scan_text = re.sub(
-        r"\b(?:jl\.?|jalan)\s+dr\.?\b", "", "\n".join(author_candidate_lines), flags=re.I
-    )
+    # 2. Author Byline Check (No academic degrees/titles)
+    author_line = paragraphs[1] if len(paragraphs) > 1 else "Unknown Author"
     degree_pattern = r"\b(Prof\.|Dr\.|Ir\.|M\.T\.|M\.Kom\.|S\.Kom\.|S\.T\.|Ph\.D\.|M\.Sc\.|M\.Pd\.)"
-    found_degrees = re.findall(degree_pattern, author_scan_text)
+    found_degrees = re.findall(degree_pattern, "\n".join(paragraphs[1:7]))
     if found_degrees:
         issues.append({
             "id": "meta_author_degrees",
@@ -425,7 +232,7 @@ def audit_docx(
             "title": f"Academic degrees detected in author byline ({', '.join(sorted(set(found_degrees)))})",
             "detail": "Full author names must be listed without academic titles or degrees.",
             "suggestion_en": "Please remove all academic titles and degrees (e.g., Prof., Dr., M.T., S.Kom.) from the author names.",
-            "suggestion_id": "Mohon hapus seluruh gelar akademik (seperti Prof., Dr., M.T., S.Kom.) pada penulisan nama penulis.",
+            "suggestion_id": "Mohon hapus seluruh gelar akademik (seperti Prof., Dr., M.T., S.Kom.) pada penulisan nama penulis."
         })
     else:
         issues.append({
@@ -435,7 +242,7 @@ def audit_docx(
             "title": "Author byline free of academic titles/degrees",
             "detail": f"Author line: {author_line[:85]}",
             "suggestion_en": "",
-            "suggestion_id": "",
+            "suggestion_id": ""
         })
 
     # 3. Affiliation, Email, ORCID iD & Double-Blind Metadata Check
@@ -447,10 +254,7 @@ def audit_docx(
             re.I,
         )
     )
-    orcid_matches = re.findall(
-        r"\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b",
-        "\n".join(paragraphs[:20]),
-    )
+    orcid_matches = re.findall(r"\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b", "\n".join(paragraphs))
 
     if not author_email or not has_affiliation:
         missing_parts = []
@@ -465,7 +269,7 @@ def audit_docx(
             "title": f"Missing header metadata: {', '.join(missing_parts)}",
             "detail": "Author affiliation, correspondence address, active email, and ORCID iD are required.",
             "suggestion_en": "Please include complete institutional affiliation, corresponding email address, and ORCID iDs.",
-            "suggestion_id": "Mohon lengkapi afiliasi institusi, alamat email korespondensi, serta ORCID iD penulis.",
+            "suggestion_id": "Mohon lengkapi afiliasi institusi, alamat email korespondensi, serta ORCID iD penulis."
         })
     else:
         issues.append({
@@ -475,7 +279,7 @@ def audit_docx(
             "title": "Affiliation & corresponding email verified",
             "detail": f"Email: {author_email}" + (f" • ORCID: {orcid_matches[0]}" if orcid_matches else ""),
             "suggestion_en": "",
-            "suggestion_id": "",
+            "suggestion_id": ""
         })
 
     if preset.get("check_orcid_and_blind"):
@@ -487,7 +291,7 @@ def audit_docx(
                 "title": "ORCID iD not detected in author metadata",
                 "detail": "Journal guidelines require authors to list their ORCID iDs (0000-000X-XXXX-XXXX).",
                 "suggestion_en": "Please provide valid ORCID iDs (format: 0000-0000-0000-0000) for the authors.",
-                "suggestion_id": "Mohon cantumkan ORCID iD penulis (format: 0000-0000-0000-0000) sesuai pedoman jurnal.",
+                "suggestion_id": "Mohon cantumkan ORCID iD penulis (format: 0000-0000-0000-0000) sesuai pedoman jurnal."
             })
 
         doc_author_prop = parsed["doc_author_prop"]
@@ -499,35 +303,46 @@ def audit_docx(
                 "title": f"File properties contain author identity ('{doc_author_prop}')",
                 "detail": "For double-blind peer review, identifying document properties should be scrubbed before reviewer dispatch.",
                 "suggestion_en": "Note: Ensure identifying file metadata is cleared for double-blind peer review compliance.",
-                "suggestion_id": "Catatan: Pastikan metadata identitas pada properti file dibersihkan untuk proses double-blind review.",
+                "suggestion_id": "Catatan: Pastikan metadata identitas pada properti file dibersihkan untuk proses double-blind review."
             })
 
-    # 4. Abstract Word Count & Keywords Limit Check (consistent across DOCX & PDF; keeps first bilingual block)
-    abstract_lines = []
+    # 4. Abstract Word Count & Keywords Limit Check (supports multi-line PDF abstracts)
+    abstract_text = ""
     keywords_line = ""
-    abs_started = False
-    scan_limit = 40 if is_pdf else 25
 
-    for p in paragraphs[:scan_limit]:
-        low = p.lower().strip()
-        if not abs_started and re.match(r"^(abstract|abstrak)\s*(?:[:\-–—]|$)", low):
-            abs_started = True
-            cleaned = re.sub(r"^(abstract|abstrak)\s*[:\-–—]?\s*", "", p, flags=re.I).strip()
-            if cleaned:
-                abstract_lines.append(cleaned)
-            continue
-        if re.match(r"^(keywords|kata kunci)\s*(?:[:\-–—]|$)", low):
-            if not keywords_line:
+    if is_pdf:
+        abs_lines = []
+        in_abs = False
+        for p in paragraphs[:40]:
+            low = p.lower()
+            if low.startswith("abstract") or low.startswith("abstrak"):
+                in_abs = True
+                cleaned = re.sub(r"^(abstract|abstrak)\s*[:\-–]?\s*", "", p, flags=re.I)
+                if cleaned:
+                    abs_lines.append(cleaned)
+                continue
+            if low.startswith("keywords") or low.startswith("kata kunci"):
                 keywords_line = p
-            if abs_started:
-                break
-            continue
-        if abs_started:
-            if re.match(r"^(?:(?:\d+|[ivxlc]+)[\.\)]\s*)?(introduction|pendahuluan)\b", low):
-                break
-            abstract_lines.append(p)
+                if in_abs:
+                    break
+                continue
+            if in_abs:
+                if re.match(r"^(\d+[\.\)]\s*)?(introduction|pendahuluan)\b", low):
+                    break
+                abs_lines.append(p)
+        abstract_text = " ".join(abs_lines)
+    else:
+        for idx, p in enumerate(paragraphs[:18]):
+            low = p.lower()
+            if low.startswith("abstract") or low.startswith("abstrak"):
+                cleaned = re.sub(r"^(abstract|abstrak)\s*[:\-–]?\s*", "", p, flags=re.I)
+                if len(cleaned.split()) == 0 and idx + 1 < len(paragraphs):
+                    abstract_text = paragraphs[idx + 1]
+                else:
+                    abstract_text = cleaned
+            if low.startswith("keywords") or low.startswith("kata kunci"):
+                keywords_line = p
 
-    abstract_text = " ".join(abstract_lines)
     abs_words = len(abstract_text.split())
     if abs_words == 0:
         issues.append({
@@ -537,7 +352,7 @@ def audit_docx(
             "title": "Abstract section not detected",
             "detail": "Unable to extract the single-paragraph abstract at the beginning of the manuscript.",
             "suggestion_en": "Please ensure the Abstract section is clearly labeled and placed before the Introduction.",
-            "suggestion_id": "Mohon pastikan bagian Abstrak diberi label yang jelas sebelum Pendahuluan.",
+            "suggestion_id": "Mohon pastikan bagian Abstrak diberi label yang jelas sebelum Pendahuluan."
         })
     elif abs_words < preset["abstract_min"] or abs_words > preset["abstract_max"]:
         issues.append({
@@ -547,7 +362,7 @@ def audit_docx(
             "title": f"Abstract word count ({abs_words} words) outside limit ({preset['abstract_min']}–{preset['abstract_max']})",
             "detail": "The abstract must summarize purpose, method, and principal findings within the word limit.",
             "suggestion_en": f"Please adjust the Abstract length to strictly fall within {preset['abstract_min']}–{preset['abstract_max']} words.",
-            "suggestion_id": f"Mohon sesuaikan panjang Abstrak agar berada di rentang {preset['abstract_min']}–{preset['abstract_max']} kata.",
+            "suggestion_id": f"Mohon sesuaikan panjang Abstrak agar berada di rentang {preset['abstract_min']}–{preset['abstract_max']} kata."
         })
     else:
         issues.append({
@@ -557,43 +372,31 @@ def audit_docx(
             "title": f"Abstract length compliant ({abs_words} words)",
             "detail": f"Within target range of {preset['abstract_min']}–{preset['abstract_max']} words.",
             "suggestion_en": "",
-            "suggestion_id": "",
+            "suggestion_id": ""
         })
 
-    kw_min = preset.get("keywords_min", 3)
-    kw_max = preset.get("keywords_max", 6)
     if not keywords_line:
         issues.append({
             "id": "meta_kw_missing",
             "category": "metadata",
             "severity": "warning",
             "title": "Keywords line is missing",
-            "detail": f"Please provide {kw_min}–{kw_max} indexing keywords below the Abstract.",
-            "suggestion_en": f"Please add {kw_min}–{kw_max} relevant Keywords immediately below the Abstract.",
-            "suggestion_id": f"Mohon tambahkan {kw_min}–{kw_max} Kata Kunci yang relevan tepat di bawah Abstrak.",
+            "detail": f"Please provide up to {preset['keywords_max']} indexing keywords below the Abstract.",
+            "suggestion_en": f"Please add {preset['keywords_min']}–{preset['keywords_max']} relevant Keywords immediately below the Abstract.",
+            "suggestion_id": f"Mohon tambahkan maksimal {preset['keywords_max']} Kata Kunci tepat di bawah Abstrak."
         })
     else:
-        kw_body = re.sub(r"^(keywords|kata kunci)\s*[:\-–—]?\s*", "", keywords_line, flags=re.I)
+        kw_body = re.sub(r"^(keywords|kata kunci)\s*[:\-–]?\s*", "", keywords_line, flags=re.I)
         kw_list = [k.strip() for k in re.split(r"[;,]", kw_body) if k.strip()]
-        if len(kw_list) < kw_min:
-            issues.append({
-                "id": "meta_kw_too_few",
-                "category": "metadata",
-                "severity": "warning",
-                "title": f"Too few keywords ({len(kw_list)} provided vs. min {kw_min})",
-                "detail": f"Journal guidelines require between {kw_min} and {kw_max} keywords.",
-                "suggestion_en": f"Please add keywords so there are at least {kw_min} (up to {kw_max}).",
-                "suggestion_id": f"Mohon lengkapi kata kunci agar berjumlah minimal {kw_min} (maksimal {kw_max}).",
-            })
-        elif len(kw_list) > kw_max:
+        if len(kw_list) > preset["keywords_max"]:
             issues.append({
                 "id": "meta_kw_too_many",
                 "category": "metadata",
                 "severity": "warning",
-                "title": f"Too many keywords ({len(kw_list)} provided vs. max {kw_max})",
-                "detail": f"Journal guidelines allow a maximum of {kw_max} keywords.",
-                "suggestion_en": f"Please reduce the number of keywords to a maximum of {kw_max}.",
-                "suggestion_id": f"Mohon kurangi jumlah kata kunci menjadi maksimal {kw_max} kata kunci.",
+                "title": f"Too many keywords ({len(kw_list)} provided vs. max {preset['keywords_max']})",
+                "detail": f"Journal guidelines allow a maximum of {preset['keywords_max']} keywords.",
+                "suggestion_en": f"Please reduce the number of keywords to a maximum of {preset['keywords_max']}.",
+                "suggestion_id": f"Mohon kurangi jumlah kata kunci menjadi maksimal {preset['keywords_max']} kata kunci."
             })
         else:
             issues.append({
@@ -603,28 +406,19 @@ def audit_docx(
                 "title": f"Indexing Keywords verified ({len(kw_list)} keywords)",
                 "detail": keywords_line[:90],
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
-    # 4b. Structured Abstract Check (prefers the English abstract when bilingual)
+    # 4b. Structured Abstract Check
     if preset.get("check_structured_abstract") and abs_words > 0:
+        # the component keywords are English, so read the English abstract when there is one
         english = ""
-        start = next(
-            (i for i, p in enumerate(paragraphs[:60]) if re.match(r"^abstract\s*(?:[:\-–—]|$)", p.lower().strip())),
-            None,
-        )
+        start = next((i for i, p in enumerate(paragraphs[:60]) if p.lower().strip(" :") == "abstract"), None)
         if start is not None:
-            first_en = re.sub(r"^abstract\s*[:\-–—]?\s*", "", paragraphs[start], flags=re.I).strip()
-            en_lines = [first_en] if first_en else []
-            for p in paragraphs[start + 1 : start + 25]:
-                low = p.lower().strip()
-                if re.match(r"^(keywords|kata kunci|abstrak)\s*(?:[:\-–—]|$)", low) or re.match(
-                    r"^(?:(?:\d+|[ivxlc]+)[\.\)]\s*)?(introduction|pendahuluan)\b", low
-                ):
-                    break
-                en_lines.append(p)
-            english = " ".join(en_lines)
-
+            end = next((i for i in range(start + 1, len(paragraphs))
+                        if paragraphs[i].lower().startswith("keywords")), None)
+            if end is not None:
+                english = " ".join(paragraphs[start + 1 : end])
         abs_low = (english or abstract_text).lower()
         elements = {
             "objective/purpose": r"\b(aim|aims|objective|objectives|purpose|investigate|investigates|study|propose|proposes)\b",
@@ -641,7 +435,7 @@ def audit_docx(
                 "title": f"Structured Abstract missing key components: {', '.join(missing_elements)}",
                 "detail": "Journal guidelines require a structured abstract covering objective, methods, results, and impact.",
                 "suggestion_en": f"Please ensure the Abstract explicitly covers: {', '.join(missing_elements)}.",
-                "suggestion_id": f"Mohon lengkapi komponen Abstrak terstruktur berikut: {', '.join(missing_elements)}.",
+                "suggestion_id": f"Mohon lengkapi komponen Abstrak terstruktur berikut: {', '.join(missing_elements)}."
             })
         else:
             issues.append({
@@ -651,7 +445,7 @@ def audit_docx(
                 "title": "Structured Abstract components verified (Objective, Method, Results, Impact)",
                 "detail": "All core narrative elements required by the journal are present in the Abstract.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
     # 4c. Mandatory Editorial Declarations Check
@@ -672,7 +466,7 @@ def audit_docx(
                 "title": f"Missing required declarations: {', '.join(missing_decls)}",
                 "detail": "Journal requires explicit Ethics, Competing Interests, Funding, and Data Availability statements.",
                 "suggestion_en": f"Please include the required editorial declarations before References: {', '.join(missing_decls)}.",
-                "suggestion_id": f"Mohon tambahkan pernyataan wajib sebelum Daftar Pustaka: {', '.join(missing_decls)}.",
+                "suggestion_id": f"Mohon tambahkan pernyataan wajib sebelum Daftar Pustaka: {', '.join(missing_decls)}."
             })
         else:
             issues.append({
@@ -682,14 +476,13 @@ def audit_docx(
                 "title": "All mandatory declarations verified (Ethics, Competing Interests, Funding, Data)",
                 "detail": "Manuscript satisfies editorial compliance statements.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
     # =========================================================
     # BLOCK 2: IMRAD STRUCTURE & PROPORTIONAL SECTION WEIGHTS
     # =========================================================
     missing_sections = []
-    verified_sections = []
     section_positions = {}
     ref_start_idx = len(paragraphs)
 
@@ -699,7 +492,6 @@ def audit_docx(
             missing_sections.append(aliases[0].title())
             continue
         section_positions[sec_key] = idx
-        verified_sections.append(aliases[0].title())
         if sec_key == "references":
             ref_start_idx = idx + 1
 
@@ -725,7 +517,7 @@ def audit_docx(
             "title": f"Missing required IMRAD sections: {', '.join(missing_sections)}",
             "detail": "The manuscript does not contain all mandatory structural sections for this journal.",
             "suggestion_en": f"Please structure the manuscript to include all required sections: {', '.join(missing_sections)}.",
-            "suggestion_id": f"Mohon lengkapi struktur artikel dengan bagian wajib berikut: {', '.join(missing_sections)}.",
+            "suggestion_id": f"Mohon lengkapi struktur artikel dengan bagian wajib berikut: {', '.join(missing_sections)}."
         })
     else:
         issues.append({
@@ -733,18 +525,18 @@ def audit_docx(
             "category": "structure",
             "severity": "passed",
             "title": "All mandatory IMRAD sections present",
-            "detail": f"Verified {', '.join(verified_sections)}.",
+            "detail": "Verified Abstract, Introduction, Method, Results & Discussion, Conclusion, and References.",
             "suggestion_en": "",
-            "suggestion_id": "",
+            "suggestion_id": ""
         })
 
     # Indonesian headings submitted to a journal that expects English ones
-    intro_aliases = {a.lower() for a in dict(preset["required_sections"]).get("introduction", [])}
+    intro_aliases = dict(preset["required_sections"]).get("introduction", [])
     intro_idx = section_positions.get("introduction")
     if (
         intro_idx is not None
         and "pendahuluan" not in intro_aliases
-        and _clean_heading(paragraphs[intro_idx]) in INDONESIAN_HEADINGS["introduction"]
+        and _clean_heading(paragraphs[intro_idx]) == "pendahuluan"
     ):
         issues.append({
             "id": "struct_heading_language",
@@ -788,7 +580,7 @@ def audit_docx(
                         "title": f"Section weight imbalance ({weight_summary})",
                         "detail": "Target weights: Introduction ~20%, Method ~10%, Results & Discussion ~65%, Conclusion ~5%.",
                         "suggestion_en": f"Please rebalance section proportions toward journal guidelines (Intro ~20%, Method ~10%, Results & Discussion ~65%, Conclusion ~5%; currently {weight_summary}).",
-                        "suggestion_id": f"Mohon sesuaikan proporsi panjang bagian artikel (Pendahuluan ~20%, Metode ~10%, Hasil & Pembahasan ~65%, Kesimpulan ~5%; saat ini {weight_summary}).",
+                        "suggestion_id": f"Mohon sesuaikan proporsi panjang bagian artikel (Pendahuluan ~20%, Metode ~10%, Hasil & Pembahasan ~65%, Kesimpulan ~5%; saat ini {weight_summary})."
                     })
                 else:
                     issues.append({
@@ -798,15 +590,15 @@ def audit_docx(
                         "title": f"Section proportions balanced ({weight_summary})",
                         "detail": "Aligns with target weights (~20% / ~10% / ~65% / ~5%).",
                         "suggestion_en": "",
-                        "suggestion_id": "",
+                        "suggestion_id": ""
                     })
 
-    # Sequential Section Numbering Check (only heading-like lines before References)
+    # Sequential Section Numbering Check (1., 2., 3...)
     top_nums = []
     for p in paragraphs[:ref_start_idx]:
-        if len(p.split()) <= 7 and not p.rstrip().endswith("."):
-            m = re.match(r"^(\d+)\.\s+([A-Za-z].*)$", p)
-            if m and _HEADING_KW_RE.search(m.group(2)):
+        if len(p.split()) <= 10:
+            m = re.match(r"^(\d+)\.\s+[A-Za-z]", p)
+            if m:
                 top_nums.append(int(m.group(1)))
 
     if top_nums:
@@ -819,7 +611,7 @@ def audit_docx(
                 "title": f"Discontinuous section numbering detected: {top_nums}",
                 "detail": "Primary section headings skip numbers or contain duplicate indices.",
                 "suggestion_en": "Please verify and fix the sequential numbering of main section headings.",
-                "suggestion_id": "Mohon periksa dan perbaiki urutan penomoran judul bagian utama artikel.",
+                "suggestion_id": "Mohon periksa dan perbaiki urutan penomoran judul bagian utama artikel."
             })
         else:
             issues.append({
@@ -829,37 +621,28 @@ def audit_docx(
                 "title": f"Section numbering is sequential (1–{len(top_nums)})",
                 "detail": "No gaps or duplicates found in primary headings.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
     # =========================================================
     # BLOCK 3: TEMPLATE STYLES, TABLES, FIGURES & TYPOGRAPHY
     # =========================================================
     if not is_pdf and preset.get("check_template_styles"):
-        used_styles = {p.style.name for p in doc.paragraphs if p.style and p.text.strip()}
+        available_styles = {s.name for s in doc.styles}
+        used_styles = {p.style.name for p in doc.paragraphs if p.style}
+        all_doc_styles = available_styles | used_styles
         req_styles = preset.get("required_styles", [])
-        found_cp = [s for s in req_styles if s in used_styles]
-        missing_cp = [s for s in req_styles if s not in used_styles]
+        found_cp = [s for s in req_styles if s in all_doc_styles]
 
         if not found_cp:
             issues.append({
                 "id": "layout_template_styles",
                 "category": "layout",
                 "severity": "critical",
-                "title": "Official Jurnal Pencerahan template styles (CP_*) not applied",
-                "detail": f"Expected applied styles such as {', '.join(req_styles[:4])}. Manuscript paragraphs appear drafted without applying the official .docx template styles.",
-                "suggestion_en": "Please prepare your manuscript using the official Jurnal Pencerahan .docx template and apply its built-in paragraph styles (CP_HEADING 1, CP_BODYTEXT, CP_ABSTRACT BODY, etc.).",
-                "suggestion_id": "Mohon gunakan template resmi Jurnal Pencerahan (.docx) dan terapkan style bawaan template (CP_HEADING 1, CP_BODYTEXT, CP_ABSTRACT BODY, dll.).",
-            })
-        elif missing_cp:
-            issues.append({
-                "id": "layout_template_styles_partial",
-                "category": "layout",
-                "severity": "warning",
-                "title": f"Some template styles not applied ({len(found_cp)}/{len(req_styles)} CP_* styles used)",
-                "detail": f"Used: {', '.join(found_cp)} • Missing: {', '.join(missing_cp)}.",
-                "suggestion_en": f"Please apply the remaining official template styles where appropriate: {', '.join(missing_cp)}.",
-                "suggestion_id": f"Mohon terapkan style resmi template yang belum digunakan: {', '.join(missing_cp)}.",
+                "title": "Official Jurnal Pencerahan template styles (CP_*) not detected",
+                "detail": f"Expected built-in styles such as {', '.join(req_styles[:4])}. Manuscript appears drafted outside the official .docx template.",
+                "suggestion_en": "Please prepare your manuscript using the official Jurnal Pencerahan .docx template and retain its built-in paragraph styles (CP_HEADING 1, CP_BODYTEXT, CP_ABSTRACT BODY, etc.).",
+                "suggestion_id": "Mohon gunakan template resmi Jurnal Pencerahan (.docx) dan pertahankan style bawaan template (CP_HEADING 1, CP_BODYTEXT, CP_ABSTRACT BODY, dll.)."
             })
         else:
             issues.append({
@@ -867,12 +650,14 @@ def audit_docx(
                 "category": "layout",
                 "severity": "passed",
                 "title": f"Official template styles verified ({len(found_cp)}/{len(req_styles)} CP_* styles)",
-                "detail": f"Applied styles: {', '.join(found_cp[:4])}.",
+                "detail": f"Detected styles: {', '.join(found_cp[:4])}.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
-    unique_table_nums = _extract_caption_numbers(paragraphs, "table")
+    full_text = "\n".join(paragraphs)
+    table_captions = [int(n) for n in re.findall(r"\b(?:Table|Tabel)\s+(\d+)", full_text, re.I)]
+    unique_table_nums = sorted(set(table_captions))
 
     if not is_pdf:
         actual_tables_count = len(doc.tables)
@@ -884,7 +669,7 @@ def audit_docx(
                 "title": f"Table caption mismatch: {actual_tables_count} tables found vs. {len(unique_table_nums)} captions",
                 "detail": f"Detected caption indices: {unique_table_nums if unique_table_nums else 'none'}.",
                 "suggestion_en": "Please ensure every table has a properly numbered caption (Table 1, Table 2, etc.) matching the actual tables in the document.",
-                "suggestion_id": "Mohon pastikan setiap tabel memiliki judul/keterangan bernomor urut (Tabel 1, Tabel 2, dst.) sesuai jumlah tabel di dokumen.",
+                "suggestion_id": "Mohon pastikan setiap tabel memiliki judul/keterangan bernomor urut (Tabel 1, Tabel 2, dst.) sesuai jumlah tabel di dokumen."
             })
         elif unique_table_nums and unique_table_nums != list(range(1, len(unique_table_nums) + 1)):
             issues.append({
@@ -894,7 +679,7 @@ def audit_docx(
                 "title": f"Non-sequential table numbering: {unique_table_nums}",
                 "detail": "Table captions must be numbered consecutively starting from Table 1.",
                 "suggestion_en": "Please fix the sequential numbering of tables in the manuscript.",
-                "suggestion_id": "Mohon perbaiki urutan penomoran tabel di dalam naskah.",
+                "suggestion_id": "Mohon perbaiki urutan penomoran tabel di dalam naskah."
             })
         else:
             issues.append({
@@ -904,7 +689,7 @@ def audit_docx(
                 "title": f"Tables and captions synchronized ({actual_tables_count} detected)",
                 "detail": "All embedded tables have matching sequential captions.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
         if preset.get("check_table_horizontal_borders") and actual_tables_count > 0:
@@ -917,7 +702,7 @@ def audit_docx(
                     "title": f"Vertical borders detected in Table(s) {tables_with_vert}",
                     "detail": "Journal guidelines permit horizontal top and bottom borders only (no vertical cell lines).",
                     "suggestion_en": f"Please format Table(s) {tables_with_vert} using horizontal top and bottom borders only, removing all vertical borders.",
-                    "suggestion_id": f"Mohon format Tabel {tables_with_vert} agar hanya menggunakan garis horizontal atas dan bawah tanpa garis vertikal.",
+                    "suggestion_id": f"Mohon format Tabel {tables_with_vert} agar hanya menggunakan garis horizontal atas dan bawah tanpa garis vertikal."
                 })
     else:
         if unique_table_nums and unique_table_nums != list(range(1, len(unique_table_nums) + 1)):
@@ -928,7 +713,7 @@ def audit_docx(
                 "title": f"Non-sequential table numbering in PDF: {unique_table_nums}",
                 "detail": "Table captions must be numbered consecutively starting from Table 1.",
                 "suggestion_en": "Please fix the sequential numbering of tables in the manuscript.",
-                "suggestion_id": "Mohon perbaiki urutan penomoran tabel di dalam naskah.",
+                "suggestion_id": "Mohon perbaiki urutan penomoran tabel di dalam naskah."
             })
         else:
             issues.append({
@@ -938,11 +723,11 @@ def audit_docx(
                 "title": f"PDF table captions verified ({len(unique_table_nums)} detected)",
                 "detail": "Sequential table caption indices confirmed.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
-    # Figure Captions Check (line-anchored captions only)
-    fig_captions = _extract_caption_numbers(paragraphs, "figure")
+    # Figure Captions Check
+    fig_captions = sorted(set(int(n) for n in re.findall(r"\b(?:Figure|Fig\.|Gambar)\s+(\d+)", full_text, re.I)))
     if fig_captions and fig_captions != list(range(1, len(fig_captions) + 1)):
         issues.append({
             "id": "layout_figs_seq",
@@ -951,7 +736,7 @@ def audit_docx(
             "title": f"Non-sequential figure numbering: {fig_captions}",
             "detail": "Figure captions contain skipped or out-of-order numbers.",
             "suggestion_en": "Please ensure all figures are numbered sequentially (Figure 1, Figure 2, etc.).",
-            "suggestion_id": "Mohon pastikan seluruh gambar diberi nomor urut secara berurutan (Gambar 1, Gambar 2, dst.).",
+            "suggestion_id": "Mohon pastikan seluruh gambar diberi nomor urut secara berurutan (Gambar 1, Gambar 2, dst.)."
         })
     else:
         issues.append({
@@ -961,7 +746,7 @@ def audit_docx(
             "title": f"Figure captions verified ({len(fig_captions)} detected)",
             "detail": "No numbering gaps detected across figure captions.",
             "suggestion_en": "",
-            "suggestion_id": "",
+            "suggestion_id": ""
         })
 
     # In-text sequential citation order check for Tables & Figures
@@ -993,7 +778,7 @@ def audit_docx(
                 "title": f"Tables/Figures not cited in sequential order ({'; '.join(out_of_order)})",
                 "detail": "All figures and tables must be cited in strict numerical sequence upon first mention in the text.",
                 "suggestion_en": "Please ensure all tables and figures are cited in strict numerical order (1, 2, 3...) within the main text.",
-                "suggestion_id": "Mohon pastikan seluruh tabel dan gambar dirujuk secara berurutan (1, 2, 3...) di dalam teks.",
+                "suggestion_id": "Mohon pastikan seluruh tabel dan gambar dirujuk secara berurutan (1, 2, 3...) di dalam teks."
             })
         elif first_seen_tables or first_seen_figs:
             issues.append({
@@ -1003,7 +788,7 @@ def audit_docx(
                 "title": "All tables and figures cited in strict sequential order",
                 "detail": f"Order verified — Tables: {first_seen_tables or 'none'}, Figures: {first_seen_figs or 'none'}.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
     # Page Size (A4) & Typography Check
@@ -1020,7 +805,7 @@ def audit_docx(
                 "title": f"Non-A4 PDF page dimensions detected ({width_mm} × {height_mm} mm)",
                 "detail": "Standard ISO A4 (210 × 297 mm) is required.",
                 "suggestion_en": "Please export the manuscript using standard A4 page dimensions (210 x 297 mm).",
-                "suggestion_id": "Mohon ekspor naskah dengan ukuran halaman standar A4 (210 x 297 mm).",
+                "suggestion_id": "Mohon ekspor naskah dengan ukuran halaman standar A4 (210 x 297 mm)."
             })
         else:
             issues.append({
@@ -1030,25 +815,20 @@ def audit_docx(
                 "title": f"A4 PDF page geometry verified ({width_mm} × {height_mm} mm)",
                 "detail": "Document dimensions conform to ISO A4 standards.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
     else:
         fonts_used = Counter()
         sizes_used = Counter()
         for p in doc.paragraphs[:80]:
             for run in p.runs:
-                if not run.text.strip():
-                    continue
-                font_name = run.font.name or _resolve_style_prop(p.style, "name")
-                font_size = run.font.size or _resolve_style_prop(p.style, "size")
-                if font_name:
-                    fonts_used[font_name] += len(run.text)
-                if font_size:
-                    sizes_used[round(font_size.pt, 1)] += len(run.text)
+                if run.font.name:
+                    fonts_used[run.font.name] += len(run.text)
+                if run.font.size:
+                    sizes_used[round(run.font.size.pt, 1)] += len(run.text)
 
         dominant_font = fonts_used.most_common(1)[0][0] if fonts_used else "Default Template Style"
         dominant_size = sizes_used.most_common(1)[0][0] if sizes_used else None
-        size_label = f" {dominant_size}pt" if dominant_size else ""
 
         req_font = preset.get("required_font")
         req_size = preset.get("required_font_size_pt")
@@ -1062,42 +842,31 @@ def audit_docx(
             detail_parts = [f"Page: {width_mm} × {height_mm} mm"]
             if typo_mismatch:
                 detail_parts.append("Typography: " + ", ".join(typo_mismatch))
-            expected_font = req_font or "Times New Roman"
-            expected_size = req_size or 11
             issues.append({
                 "id": "layout_page_a4",
                 "category": "layout",
                 "severity": "warning",
                 "title": "Page geometry or typography deviates from template",
                 "detail": " • ".join(detail_parts) + ". Standard A4 (210 × 297 mm) required.",
-                "suggestion_en": f"Please verify page size is A4 (210 x 297 mm) and main text uses {expected_font} {expected_size} pt single-spaced.",
-                "suggestion_id": f"Mohon pastikan ukuran kertas A4 (210 x 297 mm) dan teks utama menggunakan {expected_font} {expected_size} pt spasi tunggal.",
+                "suggestion_en": f"Please verify page size is A4 (210 x 297 mm) and main text uses {req_font or 'Times New Roman'} {req_size or 11} pt single-spaced.",
+                "suggestion_id": "Mohon pastikan ukuran kertas A4 (210 x 297 mm) dan teks utama menggunakan Times New Roman 11 pt spasi tunggal."
             })
         else:
             issues.append({
                 "id": "layout_page_ok",
                 "category": "layout",
                 "severity": "passed",
-                "title": f"A4 page geometry & typography verified ({dominant_font}{size_label})",
+                "title": f"A4 page geometry & typography verified ({dominant_font}{f' {dominant_size}pt' if dominant_size else ''})",
                 "detail": f"Dimensions: {width_mm} × {height_mm} mm.",
                 "suggestion_en": "",
-                "suggestion_id": "",
+                "suggestion_id": ""
             })
 
     # =========================================================
     # BLOCK 3.5: CONTENT (RESEARCH GAP + JOURNAL SCOPE)
     # =========================================================
-    gap_kwargs = {}
-    if _has_param(check_research_gap, "abstract_text"):
-        gap_kwargs["abstract_text"] = abstract_text
-    if _has_param(check_research_gap, "preset"):
-        gap_kwargs["preset"] = preset
-    issues.extend(check_research_gap(paragraphs, section_positions, ref_start_idx, **gap_kwargs))
-
-    if _has_param(check_scope, "abstract_text"):
-        issues.extend(check_scope(paragraphs, preset, abstract_text=abstract_text))
-    else:
-        issues.extend(check_scope(paragraphs, preset))
+    issues.extend(check_research_gap(paragraphs, section_positions, ref_start_idx))
+    issues.extend(check_scope(paragraphs, preset))
 
     # =========================================================
     # BLOCK 4: BIBLIOGRAPHY & CITATION INTEGRITY
@@ -1106,25 +875,13 @@ def audit_docx(
     ref_part = paragraphs[ref_start_idx:] if ref_start_idx < len(paragraphs) else []
 
     if is_pdf and ref_part:
-        ref_part = [
-            ln.strip()
-            for ln in ref_part
-            if ln.strip() and not re.fullmatch(r"\d{1,3}", ln.strip())
-        ]
-        new_ref_re = re.compile(
-            r"^(?:\[\d+\]"
-            r"|\d+\.\s+[A-ZÀ-ÖØ-Þ]"
-            r"|Undang-Undang\s+(?:Republik|Nomor|No\.)"
-            r"|(?:(?:van|von|der|den|de|del|di|la|le)\s+)*[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+\s*,\s*[A-ZÀ-ÖØ-Þ]\."
-            r"|[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+(?:\s+[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-öø-ÿ'\-]+){0,3}\.\s*\((?:19|20)\d{2}[a-z]?\))"
-        )
         merged_refs = []
         for line in ref_part:
-            if new_ref_re.match(line) or not merged_refs:
+            is_new_entry = bool(re.match(r"^(\[\d+\]|[A-Z][a-zA-Z\-]+,\s*[A-Z])", line))
+            if is_new_entry or not merged_refs:
                 merged_refs.append(line)
             else:
-                sep = "" if merged_refs[-1].endswith(("/", "-")) else " "
-                merged_refs[-1] += sep + line
+                merged_refs[-1] += " " + line
         ref_part = merged_refs
 
     citation_issues = check_citations(body_part, ref_part, preset)
