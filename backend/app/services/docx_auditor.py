@@ -1321,8 +1321,9 @@ def audit_docx(
             "id": "text_spelling_en",
             "category": "metadata",
             "severity": "warning",
+            "affects_score": False,
             "title": f"Possible spelling errors ({len(spelling_issues)} shown): {', '.join(spelling_issues)}",
-            "detail": "Dictionary-based English spellcheck (proper nouns, acronyms, UK variants, and Indonesian paragraphs skipped).",
+            "detail": "Advisory English spellcheck (does not affect readiness score; proper nouns, acronyms, UK variants, and Indonesian paragraphs skipped).",
             "suggestion_en": f"Please review possible typos: {', '.join(spelling_issues)}.",
             "suggestion_id": f"Mohon periksa kemungkinan salah ketik: {', '.join(spelling_issues)}.",
         })
@@ -1342,6 +1343,8 @@ def audit_docx(
             continue
         score = 100
         for item in cat_items:
+            if not item.get("affects_score", True):
+                continue
             if item["severity"] == "critical":
                 score -= 26
             elif item["severity"] == "warning":
