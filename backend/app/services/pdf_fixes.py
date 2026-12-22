@@ -2,7 +2,7 @@ import re
 import unicodedata
 
 HEADER_FOOTER_RE = re.compile(
-    r"^(?:DOI\s*:|p-\s*ISSN|e-\s*ISSN|\d+\s*\||[A-Z][a-z]+\s+et\s+al\.,|Indonesian\s+Journal\s+of\s+Science|©\s*\d{4})",
+    r"^(?:DOI\s*:|p-\s*ISSN|e-\s*ISSN|\d+\s*\||[A-Z][a-z]+\s+et\s+al\.,|Indonesian\s+Journal\s+of\s+|Copyright\s*©|©\s*\d{4})",
     re.IGNORECASE,
 )
 
@@ -12,12 +12,17 @@ TITLE_CONTINUATION_RE = re.compile(
 )
 
 MAIN_HEADING_RE = re.compile(
-    r"^(?:(\d+)[\.\)]\s*)(INTRODUCTION|METHODS?|METHODOLOGY|RESULTS?(?:\s+AND\s+DISCUSSION)?|DISCUSSION|CONCLUSION(?:S)?|REFERENCES|PENDAHULUAN|METODE|HASIL(?:\s+DAN\s+PEMBAHASAN)?|SIMPULAN|KESIMPULAN|DAFTAR\s+PUSTAKA)\b",
+    r"^(?:(\d+)[\.\)]\s*)(INTRODUCTION|METHODS?|METHODOLOGY|RESULTS?(?:\s+AND\s+DISCUSSION)?|DISCUSSION|CONCLUSION(?:S)?|AUTHORS['’]?\s*NOTE|ACKNOWLEDG(?:E)?MENTS?|REFERENCES|PENDAHULUAN|METODE|HASIL(?:\s+DAN\s+PEMBAHASAN)?|SIMPULAN|KESIMPULAN|DAFTAR\s+PUSTAKA)\b",
     re.IGNORECASE,
 )
 
 ABSTRACT_HEADING_RE = re.compile(
     r"(?:^|\n)\s*A\s*B\s*S\s*T\s*R\s*A\s*C\s*T\b|\bA\s*B\s*S\s*T\s*R\s*A\s*K\b",
+    re.IGNORECASE,
+)
+
+AFFIL_KEYWORD_RE = re.compile(
+    r"\b(university|universitas|institute|institut|department|departemen|faculty|fakultas|school|college|company|industries|baghdad|najaf|iraq|indonesia|kazakhstan|bahrain|india)\b",
     re.IGNORECASE,
 )
 
@@ -37,7 +42,8 @@ SCIENTIFIC_TERMS = {
     "sequestration", "adsorbent", "adsorbents", "desorption", "calcination",
     "lignin", "hemicellulose", "lignocellulosic", "polyolefin", "polyolefins",
     "polystyrene", "polypropylene", "polyethylene", "polyethene", "mwp",
-    "awb", "abw", "map", "msw", "tsd",
+    "awb", "abw", "map", "msw", "tsd", "abaqus", "solidworks",
+    "bibliometric", "polylactic",
 }
 
 def collapse_spaced_heading(line: str) -> str:
@@ -63,9 +69,17 @@ def is_title_continuation(line: str, prev_title: str) -> bool:
         return False
     if "@" in s or re.search(r"\d{4}|http|doi|abstract|keyword", s, re.I):
         return False
+    if re.search(r"[¹²³⁴⁵⁶⁷⁸⁹\*]", s):
+        return False
     if s.isupper() and prev_title.isupper():
         return True
-    if TITLE_CONTINUATION_RE.match(s) and not re.search(r"[¹²³⁴⁵⁶⁷⁸⁹\*]", s):
+    if TITLE_CONTINUATION_RE.match(s):
+        return True
+    if prev_title.rstrip().endswith((":", "-", "and", "of", "with", "for")):
+        return True
+    if ":" in s and "," not in prev_title and len(prev_title.split()) <= 10:
+        return True
+    if re.search(r"\b(and|with|in|of|for)\s*$", s, re.I):
         return True
     return False
 
@@ -73,13 +87,13 @@ def is_affiliation_or_meta_line(line: str) -> bool:
     s = line.strip()
     if not s:
         return True
-    if re.match(r"^\d+\s+[A-Z]", s) and re.search(r"university|institute|department|faculty|school|college|,\s*[A-Z]", s, re.I):
+    if re.match(r"^(?:[\d'’‘\*†]+\s*)?[A-Z]", s) and AFFIL_KEYWORD_RE.search(s) and len(s.split()) <= 14:
         return True
     if re.match(r"^\*?\s*correspondence\s*:", s, re.I):
         return True
-    if re.match(r"^(?:article\s+info|article\s+history|submitted|received|revised|accepted|available\s+online|publication\s+date)\b", s, re.I):
+    if re.match(r"^(?:article\s+info|article\s+history|submitted|received|revised|accepted|first\s+available|available\s+online|publication\s+date)\b", s, re.I):
         return True
-    if "@" in s and len(s.split()) <= 6:
+    if "@" in s and len(s.split()) <= 8:
         return True
     return False
 
@@ -96,19 +110,17 @@ def extract_abstract(text: str) -> str:
     for raw in tail.splitlines():
         line = raw.strip()
         if not line:
-            if started:
-                continue
             continue
         if HEADER_FOOTER_RE.match(line):
             continue
-        if re.match(r"^(?:keywords?|kata\s+kunci)\s*[:：\-]?$", line, re.I):
-            break
-        if re.match(r"^(?:keywords?|kata\s+kunci)\s*[:：\-]\s*", line, re.I):
+        if re.match(r"^(?:keywords?|kata\s+kunci)\s*[:：\-]?", line, re.I):
             break
         if re.match(r"^(?:1[\.\)]\s*)?(?:introduction|pendahuluan)\b", line, re.I):
             break
         if not started and is_affiliation_or_meta_line(line):
             continue
+        if started and is_affiliation_or_meta_line(line) and len(line.split()) <= 10:
+            break
         started = True
         body_lines.append(line)
     return re.sub(r"\s+", " ", " ".join(body_lines)).strip()
