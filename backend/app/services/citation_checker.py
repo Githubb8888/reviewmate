@@ -23,7 +23,6 @@ _NON_REF_LINE_RE = re.compile(
 
 
 def list_available_csl_styles() -> list[dict]:
-    """Возвращает список всех .csl стилей Mendeley, лежащих в backend/app/csl_styles/."""
     styles = []
     if not CSL_DIR.exists():
         return styles
@@ -44,7 +43,6 @@ def list_available_csl_styles() -> list[dict]:
 
 
 def get_csl_metadata(csl_filename: str | None) -> dict | None:
-    """Читает официальное название и тип (numeric / author-date) из конкретного .csl файла."""
     if not csl_filename:
         return None
     csl_path = CSL_DIR / csl_filename
@@ -64,7 +62,6 @@ def get_csl_metadata(csl_filename: str | None) -> dict | None:
 
 
 def format_reference_example(csl_filename: str) -> str:
-    """Генерирует эталонный пример ссылки через citeproc-py по выбранному .csl файлу."""
     csl_path = CSL_DIR / csl_filename
     if not csl_path.exists():
         return ""
@@ -87,7 +84,6 @@ def format_reference_example(csl_filename: str) -> str:
 
 
 def _extract_ref_year(entry: str) -> int | None:
-    """Извлекает ровно один год публикации на библиографическую запись."""
     m = re.search(r"\(((?:19|20)\d{2})[a-z]?(?:[,\s][^)]*)?\)", entry)
     if m:
         return int(m.group(1))
@@ -96,14 +92,11 @@ def _extract_ref_year(entry: str) -> int | None:
 
 
 def _is_valid_author_entry(entry: str) -> bool:
-    """Отсекает колонтитулы, URL и обрывки строк перед проверкой алфавита."""
     s = entry.strip()
     if len(s) < 15 or _NON_REF_LINE_RE.match(s):
         return False
-    # Требуем год в скобках (стандарт author-date / APA), чтобы не ловить строки с годом из текста/шапки
     if not re.search(r"\((?:19|20)\d{2}[a-z]?\)", s):
         return False
-    # Первое слово должно начинаться с заглавной буквы (или номера [1])
     cleaned = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", s)
     if not cleaned or not cleaned[0].isupper():
         return False
@@ -111,7 +104,6 @@ def _is_valid_author_entry(entry: str) -> bool:
 
 
 def _sort_key_ref(entry: str) -> str:
-    """Ключ сортировки A-Z: только фамилия первого автора или название организации."""
     s = entry.strip()
     s = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", s)
     s = re.sub(r"^(?:the|a|an)\s+", "", s, flags=re.I)
@@ -129,7 +121,6 @@ def _sort_key_ref(entry: str) -> str:
 
 
 def _short_author_label(entry: str) -> str:
-    """Короткая подпись автора для вывода в карточке ошибки."""
     s = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", entry.strip())
     head = re.split(r"\(\s*(?:19|20)\d{2}", s, maxsplit=1)[0].strip().rstrip(",.")
     if "," in head:
@@ -138,7 +129,6 @@ def _short_author_label(entry: str) -> str:
 
 
 def _find_alphabet_violations(entries: list[str]) -> list[tuple[str, str]]:
-    """Возвращает все соседние пары, нарушающие порядок A-Z."""
     real = [e for e in entries if _is_valid_author_entry(e)]
     keyed = [(e, _sort_key_ref(e)) for e in real]
     keyed = [(e, k) for e, k in keyed if k]
@@ -188,7 +178,6 @@ def check_citations(
         })
         return issues
 
-    # 1. Проверка свежести источников (один год на запись)
     current_year = datetime.now().year
     years = [y for r in clean_refs if (y := _extract_ref_year(r)) is not None]
     recent_years = [y for y in years if y >= current_year - recency_years]
@@ -217,7 +206,6 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-    # 2. Проверка наличия DOI
     if require_doi:
         if doi_count < len(clean_refs):
             issues.append({
@@ -240,7 +228,6 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-    # 3. Перекрёстная проверка цитат и списка литературы
     if is_numeric_style:
         in_text_nums = set(int(n) for n in re.findall(r"\[(\d+)\]", full_body))
         ref_nums = set()
@@ -286,9 +273,12 @@ def check_citations(
         paren_blocks = re.findall(r"\(([^()]*\b(?:19\d{2}|20\d{2})\b[^()]*)\)", full_body)
         cited_surnames = set()
         for block in paren_blocks:
+            parts = re.split(r"\b(?:as\s+cited\s+in|cited\s+in|in)\b", block, flags=re.I)
+            target_block = parts[-1] if len(parts) > 1 and re.search(r"\b(?:19|20)\d{2}\b", parts[-1]) else block
+
             for surname, _year in re.findall(
                 r"\b([A-Z][a-zA-Z\-]+)(?:\s+(?:et al\.|&|and)\s+[A-Z][a-zA-Z\-]+)?,\s*(19\d{2}|20\d{2})\b",
-                block,
+                target_block,
             ):
                 cited_surnames.add(surname.lower())
 
@@ -316,7 +306,6 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-        # Проверка алфавитного порядка с показом конкретной пары прямо в title
         violations = _find_alphabet_violations(clean_refs)
         if violations:
             pair_labels = [
