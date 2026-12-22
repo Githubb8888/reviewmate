@@ -59,6 +59,54 @@ _HEADING_KW_RE = re.compile(
     re.I,
 )
 
+_JUNK_TOKEN_RE = re.compile(
+    r"\b(?:lorem\s+ipsum|bla\s+bla|blah\s+blah|бла\s+бла|tbd|todo|xxx)\b",
+    re.I,
+)
+_REPEAT_CHAR_RE = re.compile(r"([A-Za-zА-Яа-яЁё])\1{3,}")
+_SKIP_TOKEN_RE = re.compile(
+    r"^(?:https?://|doi:|10\.\d{4,9}/|\S+@\S+|\d{4}-\d{4}-\d{4}-\d{3}[\dX])$",
+    re.I,
+)
+
+
+def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
+    """Deterministic text hygiene check for placeholders, repeated chars, and glued words."""
+    suspects = []
+    seen = set()
+
+    for p in paragraphs:
+        if _JUNK_TOKEN_RE.search(p):
+            for m in _JUNK_TOKEN_RE.finditer(p):
+                tok = m.group(0).strip()
+                key = tok.lower()
+                if key not in seen:
+                    seen.add(key)
+                    suspects.append(tok)
+                    if len(suspects) >= limit:
+                        return suspects
+
+        for raw_tok in re.findall(r"[A-Za-zА-Яа-яЁё\-_/]{4,}", p):
+            tok = raw_tok.strip("-_/")
+            if not tok or _SKIP_TOKEN_RE.match(tok):
+                continue
+            key = tok.lower()
+            if key in seen:
+                continue
+
+            has_repeat = bool(_REPEAT_CHAR_RE.search(tok))
+            too_long = len(tok) >= 26 and "-" not in tok and "/" not in tok
+            # catches glued tokens like "huseinIndonesia"
+            mid_camel = bool(re.search(r"[a-z]{4,}[A-Z][a-z]{4,}", tok))
+
+            if has_repeat or too_long or mid_camel:
+                seen.add(key)
+                suspects.append(tok)
+                if len(suspects) >= limit:
+                    return suspects
+
+    return suspects
+
 
 def _has_param(fn, name: str) -> bool:
     try:
@@ -266,6 +314,66 @@ def _clean_author_line(text: str) -> str:
     s = re.sub(r"(?:,\s*){2,}", ", ", s)
     s = re.sub(r"\s{2,}", " ", s)
     return s.strip(" ,;") or text.strip()
+
+from spellchecker import SpellChecker
+
+_SPELL_EN = SpellChecker(language="en")
+
+# Свой мини-словарь академических/IT терминов, чтобы не было ложных срабатываний
+_ACADEMIC_WHITELIST = {
+    "reviewmate", "imrad", "sinta", "ojs", "orcid", "doi", "csl", "docx",
+    "fastapi", "postgresql", "pypdf", "pypdfium", "pytest", "pydantic",
+    "preflight", "metadata", "bilingual", "dataset", "frontend", "backend",
+    "serverless", "vercel", "github", "json", "xml", "api", "rest", "restful",
+    "cors", "spa", "crud", "jwt", "html", "css", "llm", "llms", "nlp",
+    "indonesia", "indonesian", "upi", "bandung", "abstrak", "pendahuluan",
+    "metode", "metodologi", "hasil", "pembahasan", "simpulan", "kesimpulan",
+    "daftar", "pustaka", "saran", "rekomendasi", "kata", "kunci",
+    "capitalisation", "summarizes", "summarise", "analyse", "analysed",
+}
+
+
+def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
+    """Deterministic dictionary spellcheck (English) with academic/proper-noun filtering."""
+    # Собираем только чисто английские слова в нижнем регистре из середины предложений
+    candidates: list[str] = []
+    seen = set()
+
+    for p in paragraphs:
+        # Пропускаем явно индонезийские абзацы по частым служебным словам
+        low_p = p.lower()
+        id_hits = sum(
+            1 for w in (" yang ", " dan ", " untuk ", " dalam ", " dengan ", " tidak ", " pada ", " dari ")
+            if w in low_p
+        )
+        if id_hits >= 2:
+            continue
+
+        # Убираем URL, email, DOI
+        cleaned = re.sub(r"https?://\S+|doi:\S+|\S+@\S+", " ", p, flags=re.I)
+
+        for tok in re.findall(r"\b[a-zA-Z]{4,}\b", cleaned):
+            # Пропускаем аббревиатуры (IMRAD, HTTP) и слова с заглавной (имена, названия)
+            if tok.isupper() or tok[0].isupper():
+                continue
+            low = tok.lower()
+            if low in _ACADEMIC_WHITELIST or low in seen:
+                continue
+            seen.add(low)
+            candidates.append(low)
+
+    misspelled = _SPELL_EN.unknown(candidates)
+    results = []
+    for word in candidates:
+        if word in misspelled:
+            suggestion = _SPELL_EN.correction(word)
+            if suggestion and suggestion != word:
+                results.append(f"{word} → {suggestion}")
+            else:
+                results.append(word)
+            if len(results) >= limit:
+                break
+    return results
 
 
 def audit_docx(
@@ -1129,6 +1237,33 @@ def audit_docx(
 
     citation_issues = check_citations(body_part, ref_part, preset)
     issues.extend(citation_issues)
+
+    # =========================================================
+    # BLOCK 4.5: TEXT HYGIENE (SUSPECT / MALFORMED TOKENS)
+    # =========================================================
+    suspect_tokens = _find_suspect_tokens(paragraphs[:ref_start_idx])
+    if suspect_tokens:
+        issues.append({
+            "id": "text_suspect_tokens",
+            "category": "metadata",
+            "severity": "warning",
+            "title": f"Suspect / malformed tokens detected: {', '.join(suspect_tokens)}",
+            "detail": "Deterministic text hygiene check flagged repeated characters, placeholders, or glued words.",
+            "suggestion_en": "Review and clean up placeholder text, typos, or glued tokens before peer review.",
+            "suggestion_id": "Periksa dan bersihkan teks placeholder, salah ketik, atau kata yang menyatu sebelum peer review.",
+        })
+
+    spelling_issues = _check_spelling_en(paragraphs[:ref_start_idx])
+    if spelling_issues:
+        issues.append({
+            "id": "text_spelling_en",
+            "category": "metadata",
+            "severity": "warning",
+            "title": f"Possible spelling errors ({len(spelling_issues)} shown): {', '.join(spelling_issues)}",
+            "detail": "Dictionary-based English spellcheck (proper nouns, acronyms, and Indonesian paragraphs skipped).",
+            "suggestion_en": f"Please review possible typos: {', '.join(spelling_issues)}.",
+            "suggestion_id": f"Mohon periksa kemungkinan salah ketik: {', '.join(spelling_issues)}.",
+        })
 
     # =========================================================
     # COMPUTE READINESS INDEX (0–100%) ACROSS ALL CATEGORIES
