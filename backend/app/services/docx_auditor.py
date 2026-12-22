@@ -11,10 +11,6 @@ from app.services.presets import get_preset
 from app.services.citation_checker import check_citations
 from app.services.scope_checker import check_research_gap, check_scope
 
-
-# Indonesian headings recognized for every preset. Matched only as a whole line
-# (or with an explicit colon), so body sentences such as "Hasil kajian menunjukkan ..."
-# are not mistaken for headings.
 INDONESIAN_HEADINGS = {
     "abstract": {"abstrak"},
     "introduction": {"pendahuluan"},
@@ -34,7 +30,14 @@ INDONESIAN_HEADINGS = {
 _HEADER_NON_TITLE_RE = re.compile(
     r"\b(jl\.|jalan|street|st\.|ave\.|no\.|university|universitas|institut|institute|"
     r"department|departemen|faculty|fakultas|college|sekolah tinggi|program studi|"
-    r"prodi|jurusan|abstract|abstrak|keywords|kata kunci)\b|@",
+    r"prodi|jurusan|abstract|abstrak|keywords?|kata kunci)\b|@",
+    re.I,
+)
+
+_ABS_SKIP_RE = re.compile(
+    r"^(©|article\s+info|article\s+history|submitted|first\s+revised|"
+    r"accepted|first\s+available|publication\s+date|\*?correspondence|"
+    r"\d+\s+[A-Z]|e-?mail\s*:)",
     re.I,
 )
 
@@ -47,7 +50,8 @@ _TITLE_CONNECTORS = {
 
 _BOILERPLATE_LINE_RE = re.compile(
     r"^(research article|original article|original research|review article|"
-    r"editorial|vol\.|volume\s+\d|issn|e-?issn|p-?issn|doi\s*:)",
+    r"editorial|jurnal\s+upi|indonesian\s+journal|available\s+online|"
+    r"vol\.|volume\s+\d|issn|e-?issn|p-?issn|doi\s*:|https?://|jl$)",
     re.I,
 )
 
@@ -83,6 +87,9 @@ _ACADEMIC_WHITELIST = {
     "daftar", "pustaka", "saran", "rekomendasi", "kata", "kunci",
     "multi", "semi", "auto", "inter", "intra", "non", "pre", "post",
     "micro", "macro", "cyber", "pseudo", "meta",
+    "digitalization", "wifi", "moringa", "amotivation", "amotivating",
+    "apps", "chatbots", "icall", "pairwork", "posttest", "pretest",
+    "lessonwriter", "lessonplans",
 }
 
 _ID_STOPWORDS_RE = re.compile(
@@ -103,7 +110,6 @@ _ID_AFFIX_RE = re.compile(
 
 
 def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
-    """Deterministic text hygiene check for placeholders, repeated chars, and glued words."""
     suspects = []
     seen = set()
 
@@ -128,7 +134,6 @@ def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
 
             has_repeat = bool(_REPEAT_CHAR_RE.search(tok))
             too_long = len(tok) >= 26 and "-" not in tok and "/" not in tok
-            # catches glued tokens like "huseinIndonesia"
             mid_camel = bool(re.search(r"[a-z]{4,}[A-Z][a-z]{4,}", tok))
 
             if has_repeat or too_long or mid_camel:
@@ -141,10 +146,11 @@ def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
 
 
 def _is_valid_british_variant(word: str) -> bool:
-    """Return True if a UK spelling (-ise/-ising/-ised/-isation/-our/-re) matches a known US word."""
     variants = []
     if re.search(r"is(e|ed|es|ing|ation|ations)$", word):
         variants.append(re.sub(r"is(e|ed|es|ing|ation|ations)$", r"iz\1", word))
+    if re.search(r"ys(e|ed|es|ing)$", word):
+        variants.append(re.sub(r"ys(e|ed|es|ing)$", r"yz\1", word))
     if word.endswith("our"):
         variants.append(word[:-3] + "or")
     if word.endswith("ours"):
@@ -156,9 +162,25 @@ def _is_valid_british_variant(word: str) -> bool:
     return any(v not in _SPELL_EN.unknown([v]) for v in variants)
 
 
-def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
-    """Deterministic dictionary spellcheck (English), skipping Indonesian blocks and UK variants."""
-    # Если статья в целом индонезийская — не проверяем её английским словарём
+def _make_snippet(text: str, word: str, radius: int = 24) -> str:
+    m = re.search(rf"\b{re.escape(word)}\b", text, re.I)
+    if not m:
+        return text[:60].strip()
+    start = max(0, m.start() - radius)
+    end = min(len(text), m.end() + radius)
+    snippet = text[start:end].strip()
+    if start > 0:
+        snippet = "…" + snippet
+    if end < len(text):
+        snippet = snippet + "…"
+    return snippet
+
+
+def _check_spelling_en(
+    paragraphs: list[str],
+    limit: int = 10,
+    page_map: list[tuple[int, str]] | None = None,
+) -> list[str]:
     full_text = " ".join(paragraphs)
     total_id_hits = len(_ID_STOPWORDS_RE.findall(full_text))
     total_en_hits = len(
@@ -171,6 +193,7 @@ def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
     if total_id_hits > total_en_hits * 1.2:
         return []
 
+    word_context: dict[str, str] = {}
     candidates: list[str] = []
     seen = set()
     in_id_abstract = False
@@ -178,7 +201,6 @@ def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
     for p in paragraphs:
         low_p = p.strip().lower()
 
-        # Жёстко пропускаем весь блок ABSTRAK (даже если PDF разбил его на строки)
         if re.match(r"^abstrak\s*(?:[:\-–—]|$)", low_p):
             in_id_abstract = True
             continue
@@ -188,11 +210,9 @@ def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
             else:
                 continue
 
-        # Пропускаем строку Kata kunci
         if re.match(r"^kata\s+kunci\s*(?:[:\-–—]|$)", low_p):
             continue
 
-        # Пропускаем отдельные индонезийские строки/абзацы
         words_in_p = re.findall(r"\b[a-zA-Z]{2,}\b", p)
         if words_in_p:
             id_hits = len(_ID_STOPWORDS_RE.findall(p))
@@ -202,7 +222,6 @@ def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
             if id_hits >= 1 and id_hits >= en_hits:
                 continue
 
-        # Убираем URL, email, DOI
         cleaned = re.sub(r"https?://\S+|doi:\S+|\S+@\S+", " ", p, flags=re.I)
 
         for tok in re.findall(r"\b[a-zA-Z]{4,}\b", cleaned):
@@ -213,6 +232,7 @@ def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
                 continue
             seen.add(low)
             candidates.append(low)
+            word_context[low] = p
 
     misspelled = _SPELL_EN.unknown(candidates)
     results = []
@@ -221,10 +241,25 @@ def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
             if _is_valid_british_variant(word) or _ID_AFFIX_RE.match(word):
                 continue
             suggestion = _SPELL_EN.correction(word)
-            if suggestion and suggestion != word:
-                results.append(f"{word} → {suggestion}")
+            label = f"{word} → {suggestion}" if suggestion and suggestion != word else word
+
+            page_num = None
+            snippet = _make_snippet(word_context.get(word, ""), word)
+            if page_map:
+                word_re = re.compile(rf"\b{re.escape(word)}\b", re.I)
+                for pg, txt in page_map:
+                    if word_re.search(txt):
+                        page_num = pg
+                        snippet = _make_snippet(txt, word)
+                        break
+
+            if page_num is not None:
+                results.append(f'{label} (p. {page_num}: "{snippet}")')
+            elif snippet:
+                results.append(f'{label} ("{snippet}")')
             else:
-                results.append(word)
+                results.append(label)
+
             if len(results) >= limit:
                 break
     return results
@@ -256,7 +291,9 @@ def _find_section(paragraphs: list[str], sec_key: str, aliases: list[str]) -> in
 
     for idx, (raw, line) in enumerate(zip(paragraphs, cleaned)):
         if sec_key == "abstract":
-            if any(re.match(rf"^{re.escape(a)}\s*[:\-–—]", line) for a in exact):
+            if any(re.match(rf"^{re.escape(a)}(?:\s*[:\-–—]|\s|$)", line) for a in exact):
+                return idx
+            if len(raw.split()) <= 15 and any(re.search(rf"\b{re.escape(a)}\b", line) for a in exact):
                 return idx
         else:
             word_count = len(raw.split())
@@ -343,35 +380,34 @@ def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
         if not reader.pages:
             raise ValueError("The uploaded PDF file contains zero pages.")
 
+        page_map = []
         paragraphs = []
-        for page in reader.pages:
+        for page_idx, page in enumerate(reader.pages, start=1):
             raw_text = page.extract_text() or ""
             for line in raw_text.splitlines():
                 cleaned = line.strip()
                 if cleaned:
                     paragraphs.append(cleaned)
+                    page_map.append((page_idx, cleaned))
 
-        # Some exports (e.g. Google Docs) make pypdf emit empty text or one word per line.
-        # Only then re-read the text with PDFium, which keeps lines and columns.
         if not paragraphs or sum(len(p.split()) for p in paragraphs) / len(paragraphs) < 3:
             pdf = pdfium.PdfDocument(file_bytes)
-            paragraphs = [
-                line.strip()
-                for page in pdf
-                for line in page.get_textpage().get_text_range().splitlines()
-                if line.strip()
-            ]
-            # superscript footnote marks split author lines; glue ", Name" pieces back
-            merged = []
-            for line in paragraphs:
-                if merged and line.startswith(","):
-                    merged[-1] += line
-                else:
-                    merged.append(line)
-            paragraphs = merged
+            paragraphs = []
+            page_map = []
+            for page_idx, page in enumerate(pdf, start=1):
+                for raw_line in page.get_textpage().get_text_range().splitlines():
+                    cleaned = raw_line.strip()
+                    if not cleaned:
+                        continue
+                    if paragraphs and cleaned.startswith(","):
+                        paragraphs[-1] += cleaned
+                        page_map[-1] = (page_map[-1][0], paragraphs[-1])
+                    else:
+                        paragraphs.append(cleaned)
+                        page_map.append((page_idx, cleaned))
 
-        # bare page numbers and footnote marks are not text lines
         paragraphs = [p for p in paragraphs if not re.fullmatch(r"\d{1,3}", p)]
+        page_map = [(pg, txt) for pg, txt in page_map if not re.fullmatch(r"\d{1,3}", txt)]
 
         first_page = reader.pages[0]
         width_mm = round(float(first_page.mediabox.width) * 0.352778)
@@ -381,6 +417,7 @@ def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
         return {
             "is_pdf": True,
             "paragraphs": paragraphs,
+            "page_map": page_map,
             "doc": None,
             "width_mm": width_mm,
             "height_mm": height_mm,
@@ -398,6 +435,7 @@ def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
     return {
         "is_pdf": False,
         "paragraphs": paragraphs,
+        "page_map": [],
         "doc": doc,
         "width_mm": width_mm,
         "height_mm": height_mm,
@@ -413,7 +451,6 @@ def _extract_email(text: str) -> str:
         labels = [l for l in domain.split(".") if l]
         if len(labels) < 2:
             continue
-        # a footnote digit glued to the TLD (edu1, com2, ac.id3) is not part of the address
         tld = re.sub(r"\d+$", "", labels[-1])
         if len(tld) < 2 or not tld.isalpha():
             continue
@@ -423,9 +460,7 @@ def _extract_email(text: str) -> str:
 
 
 def _clean_author_line(text: str) -> str:
-    # Убираем юникод-надстрочные цифры и символы сносок (*, †, ‡, §, ¶)
     s = re.sub(r"[¹²³⁴⁵⁶⁷⁸⁹⁰*†‡§¶]+", "", text)
-    # Убираем номера аффилиаций у фамилий: "Hermawan1, Cahyadi2,3, Somad5" -> "Hermawan, Cahyadi, Somad"
     s = re.sub(
         r"(?<=[A-Za-zÀ-öø-ÿ.'’])\s*\d{1,2}(?:\s*[,;\-–]\s*\d{1,2})*(?=\s*[,;&]|\s*$|\s+(?:and|dan)\b|\s+[A-Za-zÀ-ÖØ-Þ])",
         "",
@@ -468,18 +503,11 @@ def audit_docx(
             "suggestion_id": "",
         })
 
-    # =========================================================
-    # BLOCK 1: METADATA, HEADER & DOUBLE-BLIND COMPLIANCE
-    # =========================================================
-    # Skip leading boilerplate lines (e.g. "Research Article", "ISSN ...", "Vol. ...")
     skipped = 0
-    while skipped < 4 and len(paragraphs) > 1 and _BOILERPLATE_LINE_RE.match(paragraphs[0].strip()):
+    while skipped < 8 and len(paragraphs) > 1 and _BOILERPLATE_LINE_RE.match(paragraphs[0].strip()):
         paragraphs.pop(0)
         skipped += 1
 
-    # An ALL-CAPS title wrapped over several PDF lines is one title, not title + author.
-    # Allows commas on the subtitle line when the preceding line ends with ":", while
-    # guarding against absorbing authors (digits/superscripts), affiliations, emails, or headers.
     title_glues = 0
     while (
         is_pdf
@@ -507,8 +535,6 @@ def audit_docx(
 
     title = paragraphs[0] if paragraphs else filename
 
-    # A byline ending in a comma continues on the next line; names may also start with
-    # a footnote mark, e.g. "1, Nabila ...". Never glue affiliation/address/abstract lines.
     byline_glues = 0
     while (
         byline_glues < 5
@@ -527,7 +553,6 @@ def audit_docx(
 
     header_block = "\n".join(paragraphs[:14 if is_pdf else 10])
 
-    # 1. Manuscript Title Check (Length + ALL CAPS)
     title_words = title.split()
     max_title_words = preset.get("title_max_words", 20)
     require_all_caps = preset.get("title_require_all_caps", False)
@@ -576,7 +601,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # 2. Author Byline Check (skip affiliation/street lines so 'Jl. Dr. Setiabudhi' never triggers)
     author_line = _clean_author_line(paragraphs[1]) if len(paragraphs) > 1 else "Unknown Author"
     author_candidate_lines = [
         line for line in paragraphs[1 : min(len(paragraphs), 7)]
@@ -608,7 +632,6 @@ def audit_docx(
             "suggestion_id": "",
         })
 
-    # 3. Affiliation, Email, ORCID iD & Double-Blind Metadata Check
     author_email = _extract_email(header_block)
     has_affiliation = bool(
         re.search(
@@ -672,21 +695,27 @@ def audit_docx(
                 "suggestion_id": "Catatan: Pastikan metadata identitas pada properti file dibersihkan untuk proses double-blind review.",
             })
 
-    # 4. Abstract Word Count & Keywords Limit Check (consistent across DOCX & PDF; keeps first bilingual block)
     abstract_lines = []
     keywords_line = ""
     abs_started = False
-    scan_limit = 40 if is_pdf else 25
+    scan_limit = 60 if is_pdf else 25
 
     for p in paragraphs[:scan_limit]:
         low = p.lower().strip()
-        if not abs_started and re.match(r"^(abstract|abstrak)\s*(?:[:\-–—]|$)", low):
-            abs_started = True
-            cleaned = re.sub(r"^(abstract|abstrak)\s*[:\-–—]?\s*", "", p, flags=re.I).strip()
-            if cleaned:
-                abstract_lines.append(cleaned)
-            continue
-        if re.match(r"^(keywords|kata kunci)\s*(?:[:\-–—]|$)", low):
+        if not abs_started:
+            if re.match(r"^(abstract|abstrak)(?:\s*[:\-–—]|\s|$)", low):
+                abs_started = True
+                cleaned = re.sub(r"^(abstract|abstrak)\s*[:\-–—]?\s*", "", p, flags=re.I).strip()
+                if cleaned and not _ABS_SKIP_RE.search(cleaned):
+                    abstract_lines.append(cleaned)
+                continue
+            if len(p.split()) <= 15 and re.search(r"\b(abstract|abstrak)\b", low):
+                abs_started = True
+                after = re.split(r"\b(?:abstract|abstrak)\b\s*[:\-–—]?\s*", p, maxsplit=1, flags=re.I)[-1].strip()
+                if after and not _ABS_SKIP_RE.search(after):
+                    abstract_lines.append(after)
+                continue
+        if re.match(r"^(keywords?|kata kunci)\s*(?:[:\-–—]|$)", low):
             if not keywords_line:
                 keywords_line = p
             if abs_started:
@@ -695,6 +724,8 @@ def audit_docx(
         if abs_started:
             if re.match(r"^(?:(?:\d+|[ivxlc]+)[\.\)]\s*)?(introduction|pendahuluan)\b", low):
                 break
+            if _ABS_SKIP_RE.search(low) or (len(p.split()) <= 10 and _HEADER_NON_TITLE_RE.search(p)):
+                continue
             abstract_lines.append(p)
 
     abstract_text = " ".join(abstract_lines)
@@ -743,7 +774,7 @@ def audit_docx(
             "suggestion_id": f"Mohon tambahkan {kw_min}–{kw_max} Kata Kunci yang relevan tepat di bawah Abstrak.",
         })
     else:
-        kw_body = re.sub(r"^(keywords|kata kunci)\s*[:\-–—]?\s*", "", keywords_line, flags=re.I)
+        kw_body = re.sub(r"^(keywords?|kata kunci)\s*[:\-–—]?\s*", "", keywords_line, flags=re.I)
         kw_list = [k.strip() for k in re.split(r"[;,]", kw_body) if k.strip()]
         if len(kw_list) < kw_min:
             issues.append({
@@ -776,7 +807,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # 4b. Structured Abstract Check (prefers the English abstract when bilingual)
     if preset.get("check_structured_abstract") and abs_words > 0:
         english = ""
         start = next(
@@ -788,7 +818,7 @@ def audit_docx(
             en_lines = [first_en] if first_en else []
             for p in paragraphs[start + 1 : start + 25]:
                 low = p.lower().strip()
-                if re.match(r"^(keywords|kata kunci|abstrak)\s*(?:[:\-–—]|$)", low) or re.match(
+                if re.match(r"^(keywords?|kata kunci|abstrak)\s*(?:[:\-–—]|$)", low) or re.match(
                     r"^(?:(?:\d+|[ivxlc]+)[\.\)]\s*)?(introduction|pendahuluan)\b", low
                 ):
                     break
@@ -824,7 +854,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # 4c. Mandatory Editorial Declarations Check
     if preset.get("check_declarations"):
         full_doc_low = "\n".join(paragraphs).lower()
         decl_checks = {
@@ -855,9 +884,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # =========================================================
-    # BLOCK 2: IMRAD STRUCTURE & PROPORTIONAL SECTION WEIGHTS
-    # =========================================================
     missing_sections = []
     verified_sections = []
     section_positions = {}
@@ -873,7 +899,6 @@ def audit_docx(
         if sec_key == "references":
             ref_start_idx = idx + 1
 
-    # Reject files that are clearly not journal articles (e.g. interview transcripts, forms, reports)
     found_count = len(section_positions)
     total_required = len(preset["required_sections"])
     if found_count < 3:
@@ -908,7 +933,6 @@ def audit_docx(
             "suggestion_id": "",
         })
 
-    # Indonesian headings submitted to a journal that expects English ones
     intro_aliases = {a.lower() for a in dict(preset["required_sections"]).get("introduction", [])}
     intro_idx = section_positions.get("introduction")
     if (
@@ -926,7 +950,6 @@ def audit_docx(
             "suggestion_id": "Mohon terjemahkan naskah beserta judul bagiannya ke dalam bahasa Inggris untuk jurnal ini.",
         })
 
-    # Proportional Weight Analysis
     if preset.get("check_section_weights") and all(
         k in section_positions for k in ("introduction", "method", "results", "conclusion", "references")
     ):
@@ -971,7 +994,6 @@ def audit_docx(
                         "suggestion_id": "",
                     })
 
-    # Sequential Section Numbering Check (only heading-like lines before References)
     top_nums = []
     for p in paragraphs[:ref_start_idx]:
         if len(p.split()) <= 7 and not p.rstrip().endswith("."):
@@ -1002,9 +1024,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # =========================================================
-    # BLOCK 3: TEMPLATE STYLES, TABLES, FIGURES & TYPOGRAPHY
-    # =========================================================
     if not is_pdf and preset.get("check_template_styles"):
         used_styles = {p.style.name for p in doc.paragraphs if p.style and p.text.strip()}
         req_styles = preset.get("required_styles", [])
@@ -1111,7 +1130,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # Figure Captions Check (line-anchored captions only)
     fig_captions = _extract_caption_numbers(paragraphs, "figure")
     if fig_captions and fig_captions != list(range(1, len(fig_captions) + 1)):
         issues.append({
@@ -1134,7 +1152,6 @@ def audit_docx(
             "suggestion_id": "",
         })
 
-    # In-text sequential citation order check for Tables & Figures
     if preset.get("check_citation_order"):
         body_only_text = "\n".join(paragraphs[:ref_start_idx])
         first_seen_tables = []
@@ -1176,7 +1193,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # Page Size (A4) & Typography Check
     width_mm = parsed["width_mm"]
     height_mm = parsed["height_mm"]
     is_a4 = (205 <= width_mm <= 215) and (290 <= height_mm <= 302)
@@ -1254,9 +1270,6 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
-    # =========================================================
-    # BLOCK 3.5: CONTENT (RESEARCH GAP + JOURNAL SCOPE)
-    # =========================================================
     gap_kwargs = {}
     if _has_param(check_research_gap, "abstract_text"):
         gap_kwargs["abstract_text"] = abstract_text
@@ -1269,9 +1282,6 @@ def audit_docx(
     else:
         issues.extend(check_scope(paragraphs, preset))
 
-    # =========================================================
-    # BLOCK 4: BIBLIOGRAPHY & CITATION INTEGRITY
-    # =========================================================
     body_part = paragraphs[:ref_start_idx]
     ref_part = paragraphs[ref_start_idx:] if ref_start_idx < len(paragraphs) else []
 
@@ -1300,9 +1310,6 @@ def audit_docx(
     citation_issues = check_citations(body_part, ref_part, preset)
     issues.extend(citation_issues)
 
-    # =========================================================
-    # BLOCK 4.5: TEXT HYGIENE (SUSPECT / MALFORMED TOKENS)
-    # =========================================================
     suspect_tokens = _find_suspect_tokens(paragraphs[:ref_start_idx])
     if suspect_tokens:
         issues.append({
@@ -1315,7 +1322,10 @@ def audit_docx(
             "suggestion_id": "Periksa dan bersihkan teks placeholder, salah ketik, atau kata yang menyatu sebelum peer review.",
         })
 
-    spelling_issues = _check_spelling_en(paragraphs[:ref_start_idx])
+    spelling_issues = _check_spelling_en(
+        paragraphs[:ref_start_idx],
+        page_map=parsed.get("page_map"),
+    )
     if spelling_issues:
         issues.append({
             "id": "text_spelling_en",
@@ -1328,9 +1338,6 @@ def audit_docx(
             "suggestion_id": f"Mohon periksa kemungkinan salah ketik: {', '.join(spelling_issues)}.",
         })
 
-    # =========================================================
-    # COMPUTE READINESS INDEX (0–100%) ACROSS ALL CATEGORIES
-    # =========================================================
     core_categories = ["metadata", "structure", "layout", "citations", "research_gap"]
     present = {i["category"] for i in issues}
     categories = core_categories + (["scope"] if "scope" in present else [])
@@ -1360,7 +1367,6 @@ def audit_docx(
     else:
         suggested_decision = "Major Revision"
 
-    # a manuscript lacking two or more required sections is never a minor fix
     if len(missing_sections) >= 2:
         suggested_decision = "Major Revision"
 
