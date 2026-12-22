@@ -1030,8 +1030,8 @@ def audit_docx(
     top_nums = extract_main_heading_numbers("\n".join(paragraphs[:ref_start_idx]))
     if not top_nums:
         for p in paragraphs[:ref_start_idx]:
-            if len(p.split()) <= 7 and not p.rstrip().endswith("."):
-                m = re.match(r"^(\d+)\.\s+([A-Za-z].*)$", p)
+            if len(p.split()) <= 7 and len(p) <= 60 and not p.rstrip().endswith((".", ",")):
+                m = re.match(r"^(\d+)\.\s+([A-Z][A-Za-z\s&\-]+)$", p)
                 if m and _HEADING_KW_RE.search(m.group(2)):
                     top_nums.append(int(m.group(1)))
 
@@ -1339,7 +1339,8 @@ def audit_docx(
         )
         merged_refs = []
         for line in ref_part:
-            if new_ref_re.match(line) or not merged_refs:
+            prev_continues_authors = bool(merged_refs) and merged_refs[-1].rstrip().endswith((",", "&"))
+            if (new_ref_re.match(line) and not prev_continues_authors) or not merged_refs:
                 merged_refs.append(line)
             else:
                 sep = "" if merged_refs[-1].endswith(("/", "-")) else " "
