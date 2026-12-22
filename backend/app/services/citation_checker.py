@@ -15,6 +15,12 @@ from citeproc.source.json import CiteProcJSON
 CSL_DIR = Path(__file__).resolve().parent.parent / "csl_styles"
 CSL_NS = {"cs": "http://purl.org/net/xbiblio/csl"}
 
+_NON_REF_LINE_RE = re.compile(
+    r"^(?:https?://|doi\s*:|10\.\d{4,9}/|copyright\b|©|e-?issn\b|p-?issn\b|"
+    r"indonesian\s+journal\s+of\b|jurnal\s+upi\b|available\s+online\b|vol\.\s*\d)",
+    re.I,
+)
+
 
 def list_available_csl_styles() -> list[dict]:
     """Возвращает список всех .csl стилей Mendeley, лежащих в backend/app/csl_styles/."""
@@ -89,23 +95,32 @@ def _extract_ref_year(entry: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _sort_key_ref(entry: str) -> str:
-    """Key for the A-Z check: only the first author's surname or the organisation name.
+def _is_valid_author_entry(entry: str) -> bool:
+    """Отсекает колонтитулы, URL и обрывки строк перед проверкой алфавита."""
+    s = entry.strip()
+    if len(s) < 15 or _NON_REF_LINE_RE.match(s):
+        return False
+    # Требуем год в скобках (стандарт author-date / APA), чтобы не ловить строки с годом из текста/шапки
+    if not re.search(r"\((?:19|20)\d{2}[a-z]?\)", s):
+        return False
+    # Первое слово должно начинаться с заглавной буквы (или номера [1])
+    cleaned = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", s)
+    if not cleaned or not cleaned[0].isupper():
+        return False
+    return True
 
-    Everything from the year onward (title, publisher, wrapped fragments) is ignored,
-    so it can never affect the alphabetical order.
-    """
+
+def _sort_key_ref(entry: str) -> str:
+    """Ключ сортировки A-Z: только фамилия первого автора или название организации."""
     s = entry.strip()
     s = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", s)
     s = re.sub(r"^(?:the|a|an)\s+", "", s, flags=re.I)
     s = re.sub(r"^(?:van|von|der|den|de|del|di|la|le)\s+", "", s, flags=re.I)
 
-    # keep only the author part, i.e. the text before the year
     author_part = re.split(r"\(\s*(?:19|20)\d{2}|\b(?:19|20)\d{2}\b", s, maxsplit=1)[0]
     if author_part.strip():
         s = author_part
 
-    # "Day, R. A., & Gastel, B." -> "Day" (APA sorts by first author's surname)
     if "," in s:
         s = s.split(",", 1)[0]
 
@@ -113,20 +128,25 @@ def _sort_key_ref(entry: str) -> str:
     return " ".join(s.split())
 
 
-def _find_alphabet_violation(entries: list[str]) -> tuple[str, str] | None:
-    """Returns the first pair of neighbouring entries that is out of A-Z order, else None.
+def _short_author_label(entry: str) -> str:
+    """Короткая подпись автора для вывода в карточке ошибки."""
+    s = re.sub(r"^(?:\[\d+\]|\d+[\.)])\s*", "", entry.strip())
+    head = re.split(r"\(\s*(?:19|20)\d{2}", s, maxsplit=1)[0].strip().rstrip(",.")
+    if "," in head:
+        head = head.split(",", 1)[0].strip()
+    return head[:35] if head else s[:35]
 
-    Only entries with a publication year are checked, so wrapped fragments
-    (e.g. a lone "Cambridge University Press.") are ignored. Equal keys (same
-    first author) are allowed.
-    """
-    real = [e for e in entries if _extract_ref_year(e) is not None]
+
+def _find_alphabet_violations(entries: list[str]) -> list[tuple[str, str]]:
+    """Возвращает все соседние пары, нарушающие порядок A-Z."""
+    real = [e for e in entries if _is_valid_author_entry(e)]
     keyed = [(e, _sort_key_ref(e)) for e in real]
     keyed = [(e, k) for e, k in keyed if k]
+    violations = []
     for (prev_e, prev_k), (cur_e, cur_k) in zip(keyed, keyed[1:]):
         if cur_k < prev_k:
-            return prev_e, cur_e
-    return None
+            violations.append((prev_e, cur_e))
+    return violations
 
 
 def check_citations(
@@ -168,7 +188,7 @@ def check_citations(
         })
         return issues
 
-    # 1. Literature Recency Check (one publication year per entry)
+    # 1. Проверка свежести источников (один год на запись)
     current_year = datetime.now().year
     years = [y for r in clean_refs if (y := _extract_ref_year(r)) is not None]
     recent_years = [y for y in years if y >= current_year - recency_years]
@@ -197,7 +217,7 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-    # 2. Active DOI Coverage Check
+    # 2. Проверка наличия DOI
     if require_doi:
         if doi_count < len(clean_refs):
             issues.append({
@@ -220,7 +240,7 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-    # 3. Cross-reference check (Numeric CSL / IEEE vs Author-Year CSL / APA)
+    # 3. Перекрёстная проверка цитат и списка литературы
     if is_numeric_style:
         in_text_nums = set(int(n) for n in re.findall(r"\[(\d+)\]", full_body))
         ref_nums = set()
@@ -296,23 +316,28 @@ def check_citations(
                 "suggestion_id": ""
             })
 
-        # Alphabetical order (first-author surname / organisation only; fragments ignored)
-        violation = _find_alphabet_violation(clean_refs)
-        if violation:
-            prev_e, cur_e = violation
+        # Проверка алфавитного порядка с показом конкретной пары прямо в title
+        violations = _find_alphabet_violations(clean_refs)
+        if violations:
+            pair_labels = [
+                f"{_short_author_label(prev_e)} before {_short_author_label(cur_e)}"
+                for prev_e, cur_e in violations
+            ]
+            shown = ", ".join(pair_labels[:3])
+            prev_e, cur_e = violations[0]
             issues.append({
                 "id": "apa_alphabet",
                 "category": "citations",
                 "severity": "warning",
-                "title": "References list is not sorted alphabetically",
+                "title": f"References list is not sorted alphabetically ({shown})",
                 "detail": (
                     f"{style_display_name} requires references to be ordered strictly from A to Z by first author surname. "
-                    f"Out of order: \"{prev_e[:50]}…\" is followed by \"{cur_e[:50]}…\"."
+                    f"Out of order: \"{prev_e[:60]}…\" is followed by \"{cur_e[:60]}…\"."
                 ),
-                "suggestion_en": f"Please sort the References list alphabetically by the first author's surname according to {style_display_name} guidelines.",
-                "suggestion_id": f"Mohon urutkan Daftar Pustaka secara alfabetis berdasarkan nama belakang penulis pertama sesuai standar {style_display_name}."
+                "suggestion_en": f"Please reorder the following references alphabetically according to {style_display_name}: {shown}.",
+                "suggestion_id": f"Mohon urutkan kembali daftar pustaka berikut sesuai abjad ({style_display_name}): {shown}."
             })
-        elif any(_extract_ref_year(r) is not None for r in clean_refs):
+        elif any(_is_valid_author_entry(r) for r in clean_refs):
             issues.append({
                 "id": "apa_alphabet_ok",
                 "category": "citations",

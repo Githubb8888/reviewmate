@@ -2,7 +2,7 @@ import re
 import unicodedata
 
 HEADER_FOOTER_RE = re.compile(
-    r"^(?:DOI\s*:|p-\s*ISSN|e-\s*ISSN|\d+\s*\||[A-Z][a-z]+\s+et\s+al\.,|Indonesian\s+Journal\s+of\s+|Copyright\s*©?\s*\d{4}|©\s*\d{4}|JURNAL\s+UPI|Vol\.\s*\d+|Available\s+online\s+at\s*:|https?://|\d{1,4}$)",
+    r"^(?:DOI\s*:|p-\s*ISSN|e-\s*ISSN|\d+\s*\||[A-Z][a-z]+\s+et\s+al\.,|Indonesian\s+Journal\s+of\s+|Copyright\s*©?\s*\d{4}|©\s*\d{4}|JURNAL\s+UPI|Vol\.\s*\d+|\d{1,4}$)",
     re.IGNORECASE,
 )
 
