@@ -11,14 +11,12 @@ from app.services.presets import get_preset
 from app.services.citation_checker import check_citations
 from app.services.scope_checker import check_research_gap, check_scope
 from app.services.pdf_fixes import (
+    HEADER_FOOTER_RE,
     extract_abstract,
     has_abstract_section,
     extract_keywords,
     extract_main_heading_numbers,
     is_heading_numbering_sequential,
-    split_reference_entries,
-    is_references_alphabetical,
-    count_dois_in_references,
     is_title_continuation,
     is_valid_scientific_token,
 )
@@ -63,14 +61,14 @@ _TITLE_CONNECTORS = {
 _BOILERPLATE_LINE_RE = re.compile(
     r"^(research article|original article|original research|review article|"
     r"editorial|jurnal\s+upi|indonesian\s+journal|available\s+online|"
-    r"vol\.|volume\s+\d|issn|e-?issn|p-?issn|doi\s*:|https?://|jl$)",
+    r"vol\.|volume\s+\d|issn|e-?issn|p-?issn|doi\s*:|https?://|jl$|ijost$)",
     re.I,
 )
 
 _HEADING_KW_RE = re.compile(
-    r"\b(introduction|pendahuluan|literature|tinjauan|method|methodology|metode|"
-    r"result|hasil|finding|discussion|pembahasan|conclusion|kesimpulan|simpulan|"
-    r"reference|daftar pustaka|acknowledg|ucapan|framework|kerangka|background|"
+    r"\b(introduction|pendahuluan|literature|tinjauan|method|methods|methodology|metode|"
+    r"result|results|hasil|finding|discussion|pembahasan|conclusion|kesimpulan|simpulan|"
+    r"reference|references|daftar pustaka|acknowledg|ucapan|framework|kerangka|background|"
     r"latar|overview|related|system|design|implementation|evaluation|experiment|"
     r"testing|pengujian|analisis|analysis|saran)\b",
     re.I,
@@ -242,6 +240,8 @@ def _check_spelling_en(
             low = tok.lower()
             if low in _ACADEMIC_WHITELIST or low in seen:
                 continue
+            if is_valid_scientific_token(low, _SPELL_EN):
+                continue
             seen.add(low)
             candidates.append(low)
             word_context[low] = p
@@ -306,6 +306,8 @@ def _find_section(paragraphs: list[str], sec_key: str, aliases: list[str]) -> in
             if any(re.match(rf"^{re.escape(a)}(?:\s*[:\-–—]|\s|$)", line) for a in exact):
                 return idx
             if len(raw.split()) <= 15 and any(re.search(rf"\b{re.escape(a)}\b", line) for a in exact):
+                return idx
+            if has_abstract_section(raw):
                 return idx
         else:
             word_count = len(raw.split())
@@ -501,6 +503,7 @@ def audit_docx(
     is_pdf = parsed["is_pdf"]
     paragraphs = parsed["paragraphs"]
     doc = parsed["doc"]
+    full_joined = "\n".join(paragraphs)
 
     issues = []
 
@@ -525,16 +528,22 @@ def audit_docx(
         is_pdf
         and title_glues < 4
         and len(paragraphs) > 1
-        and paragraphs[0].isupper()
-        and paragraphs[1].isupper()
         and not paragraphs[1].startswith(("ABSTRA", "KEYWO", "KATA", "INTRO", "PENDAH"))
         and not _HEADER_NON_TITLE_RE.search(paragraphs[1])
-        and not re.search(r"[\d@¹²³⁴⁵⁶⁷⁸⁹⁰]", paragraphs[1])
-        and (paragraphs[0].rstrip().endswith(":") or "," not in paragraphs[1])
         and len(paragraphs[0].split()) + len(paragraphs[1].split()) <= 28
+        and (
+            is_title_continuation(paragraphs[1], paragraphs[0])
+            or (
+                paragraphs[0].isupper()
+                and paragraphs[1].isupper()
+                and not re.search(r"[\d@¹²³⁴⁵⁶⁷⁸⁹⁰]", paragraphs[1])
+                and (paragraphs[0].rstrip().endswith(":") or "," not in paragraphs[1])
+            )
+            or paragraphs[0].rstrip().endswith(":")
+        )
     ):
         next_is_affil = len(paragraphs) > 2 and bool(_HEADER_NON_TITLE_RE.search(paragraphs[2]))
-        prev_last = re.sub(r"[^A-Z]", "", paragraphs[0].split()[-1]) if paragraphs[0].split() else ""
+        prev_last = re.sub(r"[^A-Z]", "", paragraphs[0].split()[-1].upper()) if paragraphs[0].split() else ""
         if (
             next_is_affil
             and not paragraphs[0].rstrip().endswith(":")
@@ -740,7 +749,10 @@ def audit_docx(
                 continue
             abstract_lines.append(p)
 
-    abstract_text = " ".join(abstract_lines)
+    abstract_text = " ".join(abstract_lines).strip()
+    if not abstract_text:
+        abstract_text = extract_abstract("\n".join(paragraphs[:80]))
+
     abs_words = len(abstract_text.split())
     if abs_words == 0:
         issues.append({
@@ -775,7 +787,16 @@ def audit_docx(
 
     kw_min = preset.get("keywords_min", 3)
     kw_max = preset.get("keywords_max", 6)
-    if not keywords_line:
+    kw_list = []
+    if keywords_line:
+        kw_body = re.sub(r"^(keywords?|kata kunci)\s*[:\-–—]?\s*", "", keywords_line, flags=re.I)
+        kw_list = [k.strip() for k in re.split(r"[;,]", kw_body) if k.strip()]
+    if not kw_list:
+        kw_list = extract_keywords("\n".join(paragraphs[:80]))
+        if kw_list:
+            keywords_line = "Keywords: " + ", ".join(kw_list)
+
+    if not kw_list:
         issues.append({
             "id": "meta_kw_missing",
             "category": "metadata",
@@ -785,39 +806,36 @@ def audit_docx(
             "suggestion_en": f"Please add {kw_min}–{kw_max} relevant Keywords immediately below the Abstract.",
             "suggestion_id": f"Mohon tambahkan {kw_min}–{kw_max} Kata Kunci yang relevan tepat di bawah Abstrak.",
         })
+    elif len(kw_list) < kw_min:
+        issues.append({
+            "id": "meta_kw_too_few",
+            "category": "metadata",
+            "severity": "warning",
+            "title": f"Too few keywords ({len(kw_list)} provided vs. min {kw_min})",
+            "detail": f"Journal guidelines require between {kw_min} and {kw_max} keywords.",
+            "suggestion_en": f"Please add keywords so there are at least {kw_min} (up to {kw_max}).",
+            "suggestion_id": f"Mohon lengkapi kata kunci agar berjumlah minimal {kw_min} (maksimal {kw_max}).",
+        })
+    elif len(kw_list) > kw_max:
+        issues.append({
+            "id": "meta_kw_too_many",
+            "category": "metadata",
+            "severity": "warning",
+            "title": f"Too many keywords ({len(kw_list)} provided vs. max {kw_max})",
+            "detail": f"Journal guidelines allow a maximum of {kw_max} keywords.",
+            "suggestion_en": f"Please reduce the number of keywords to a maximum of {kw_max}.",
+            "suggestion_id": f"Mohon kurangi jumlah kata kunci menjadi maksimal {kw_max} kata kunci.",
+        })
     else:
-        kw_body = re.sub(r"^(keywords?|kata kunci)\s*[:\-–—]?\s*", "", keywords_line, flags=re.I)
-        kw_list = [k.strip() for k in re.split(r"[;,]", kw_body) if k.strip()]
-        if len(kw_list) < kw_min:
-            issues.append({
-                "id": "meta_kw_too_few",
-                "category": "metadata",
-                "severity": "warning",
-                "title": f"Too few keywords ({len(kw_list)} provided vs. min {kw_min})",
-                "detail": f"Journal guidelines require between {kw_min} and {kw_max} keywords.",
-                "suggestion_en": f"Please add keywords so there are at least {kw_min} (up to {kw_max}).",
-                "suggestion_id": f"Mohon lengkapi kata kunci agar berjumlah minimal {kw_min} (maksimal {kw_max}).",
-            })
-        elif len(kw_list) > kw_max:
-            issues.append({
-                "id": "meta_kw_too_many",
-                "category": "metadata",
-                "severity": "warning",
-                "title": f"Too many keywords ({len(kw_list)} provided vs. max {kw_max})",
-                "detail": f"Journal guidelines allow a maximum of {kw_max} keywords.",
-                "suggestion_en": f"Please reduce the number of keywords to a maximum of {kw_max}.",
-                "suggestion_id": f"Mohon kurangi jumlah kata kunci menjadi maksimal {kw_max} kata kunci.",
-            })
-        else:
-            issues.append({
-                "id": "meta_kw_ok",
-                "category": "metadata",
-                "severity": "passed",
-                "title": f"Indexing Keywords verified ({len(kw_list)} keywords)",
-                "detail": keywords_line[:90],
-                "suggestion_en": "",
-                "suggestion_id": "",
-            })
+        issues.append({
+            "id": "meta_kw_ok",
+            "category": "metadata",
+            "severity": "passed",
+            "title": f"Indexing Keywords verified ({len(kw_list)} keywords)",
+            "detail": keywords_line[:90],
+            "suggestion_en": "",
+            "suggestion_id": "",
+        })
 
     if preset.get("check_structured_abstract") and abs_words > 0:
         english = ""
@@ -867,7 +885,7 @@ def audit_docx(
             })
 
     if preset.get("check_declarations"):
-        full_doc_low = "\n".join(paragraphs).lower()
+        full_doc_low = full_joined.lower()
         decl_checks = {
             "Ethics Statement": r"\b(ethic|ethics|ethical approval|informed consent)\b",
             "Competing Interests": r"\b(competing interest|competing interests|conflict of interest|conflicts of interest)\b",
@@ -903,6 +921,8 @@ def audit_docx(
 
     for sec_key, aliases in preset["required_sections"]:
         idx = _find_section(paragraphs, sec_key, aliases)
+        if idx is None and sec_key == "abstract" and (abs_words > 0 or has_abstract_section(full_joined)):
+            idx = 0
         if idx is None:
             missing_sections.append(aliases[0].title())
             continue
@@ -1006,16 +1026,16 @@ def audit_docx(
                         "suggestion_id": "",
                     })
 
-    top_nums = []
-    for p in paragraphs[:ref_start_idx]:
-        if len(p.split()) <= 7 and not p.rstrip().endswith("."):
-            m = re.match(r"^(\d+)\.\s+([A-Za-z].*)$", p)
-            if m and _HEADING_KW_RE.search(m.group(2)):
-                top_nums.append(int(m.group(1)))
+    top_nums = extract_main_heading_numbers("\n".join(paragraphs[:ref_start_idx]))
+    if not top_nums:
+        for p in paragraphs[:ref_start_idx]:
+            if len(p.split()) <= 7 and not p.rstrip().endswith("."):
+                m = re.match(r"^(\d+)\.\s+([A-Za-z].*)$", p)
+                if m and _HEADING_KW_RE.search(m.group(2)):
+                    top_nums.append(int(m.group(1)))
 
     if top_nums:
-        expected = list(range(1, len(top_nums) + 1))
-        if top_nums != expected:
+        if not is_heading_numbering_sequential(top_nums):
             issues.append({
                 "id": "struct_numbering",
                 "category": "structure",
@@ -1301,7 +1321,9 @@ def audit_docx(
         ref_part = [
             ln.strip()
             for ln in ref_part
-            if ln.strip() and not re.fullmatch(r"\d{1,3}", ln.strip())
+            if ln.strip()
+            and not re.fullmatch(r"\d{1,3}", ln.strip())
+            and not HEADER_FOOTER_RE.match(ln.strip())
         ]
         new_ref_re = re.compile(
             r"^(?:\[\d+\]"
