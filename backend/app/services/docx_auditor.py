@@ -6,6 +6,7 @@ import pypdfium2 as pdfium
 from docx import Document
 from docx.oxml.ns import qn
 from pypdf import PdfReader
+from spellchecker import SpellChecker
 from app.services.presets import get_preset
 from app.services.citation_checker import check_citations
 from app.services.scope_checker import check_research_gap, check_scope
@@ -69,6 +70,37 @@ _SKIP_TOKEN_RE = re.compile(
     re.I,
 )
 
+_SPELL_EN = SpellChecker(language="en")
+
+_ACADEMIC_WHITELIST = {
+    "reviewmate", "imrad", "sinta", "ojs", "orcid", "doi", "csl", "docx",
+    "fastapi", "postgresql", "pypdf", "pypdfium", "pytest", "pydantic",
+    "preflight", "metadata", "bilingual", "dataset", "frontend", "backend",
+    "serverless", "vercel", "github", "json", "xml", "api", "rest", "restful",
+    "cors", "spa", "crud", "jwt", "html", "css", "llm", "llms", "nlp",
+    "indonesia", "indonesian", "upi", "bandung", "abstrak", "pendahuluan",
+    "metode", "metodologi", "hasil", "pembahasan", "simpulan", "kesimpulan",
+    "daftar", "pustaka", "saran", "rekomendasi", "kata", "kunci",
+    "multi", "semi", "auto", "inter", "intra", "non", "pre", "post",
+    "micro", "macro", "cyber", "pseudo", "meta",
+}
+
+_ID_STOPWORDS_RE = re.compile(
+    r"\b(yang|dan|untuk|dalam|dengan|tidak|pada|dari|ini|itu|ke|di|"
+    r"adalah|sebagai|sebelum|sampai|harus|banyak|juga|karena|atau|"
+    r"dapat|akan|telah|oleh|bisa|tanpa|secara|lebih|sudah|masih|"
+    r"kami|kita|mereka|namun|tetapi|sering|biasanya|melalui|terhadap|"
+    r"perlu|antara|tersebut|seperti|hanya|bahwa|saat|tentang|setiap|"
+    r"kata|kunci|naskah|penelitian|hasil|metode|jurnal|mitra|bestari|"
+    r"abstrak|pendahuluan|pembahasan|kesimpulan|simpulan|daftar|pustaka)\b",
+    re.I,
+)
+
+_ID_AFFIX_RE = re.compile(
+    r"^(?:ke\w+an|pe[mnr]?\w+an|di\w+(?:kan|i)|me[mnr]?\w+(?:kan|i)|ber\w+kan)$",
+    re.I,
+)
+
 
 def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
     """Deterministic text hygiene check for placeholders, repeated chars, and glued words."""
@@ -106,6 +138,96 @@ def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
                     return suspects
 
     return suspects
+
+
+def _is_valid_british_variant(word: str) -> bool:
+    """Return True if a UK spelling (-ise/-ising/-ised/-isation/-our/-re) matches a known US word."""
+    variants = []
+    if re.search(r"is(e|ed|es|ing|ation|ations)$", word):
+        variants.append(re.sub(r"is(e|ed|es|ing|ation|ations)$", r"iz\1", word))
+    if word.endswith("our"):
+        variants.append(word[:-3] + "or")
+    if word.endswith("ours"):
+        variants.append(word[:-4] + "ors")
+    if word.endswith("re"):
+        variants.append(word[:-2] + "er")
+    if not variants:
+        return False
+    return any(v not in _SPELL_EN.unknown([v]) for v in variants)
+
+
+def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
+    """Deterministic dictionary spellcheck (English), skipping Indonesian blocks and UK variants."""
+    # Если статья в целом индонезийская — не проверяем её английским словарём
+    full_text = " ".join(paragraphs)
+    total_id_hits = len(_ID_STOPWORDS_RE.findall(full_text))
+    total_en_hits = len(
+        re.findall(
+            r"\b(the|and|for|with|that|this|from|are|was|were|have|has|not|but|can|which|their|our)\b",
+            full_text,
+            re.I,
+        )
+    )
+    if total_id_hits > total_en_hits * 1.2:
+        return []
+
+    candidates: list[str] = []
+    seen = set()
+    in_id_abstract = False
+
+    for p in paragraphs:
+        low_p = p.strip().lower()
+
+        # Жёстко пропускаем весь блок ABSTRAK (даже если PDF разбил его на строки)
+        if re.match(r"^abstrak\s*(?:[:\-–—]|$)", low_p):
+            in_id_abstract = True
+            continue
+        if in_id_abstract:
+            if re.match(r"^(abstract|introduction|pendahuluan|1\.\s*introduction)\s*(?:[:\-–—]|$)", low_p):
+                in_id_abstract = False
+            else:
+                continue
+
+        # Пропускаем строку Kata kunci
+        if re.match(r"^kata\s+kunci\s*(?:[:\-–—]|$)", low_p):
+            continue
+
+        # Пропускаем отдельные индонезийские строки/абзацы
+        words_in_p = re.findall(r"\b[a-zA-Z]{2,}\b", p)
+        if words_in_p:
+            id_hits = len(_ID_STOPWORDS_RE.findall(p))
+            en_hits = len(
+                re.findall(r"\b(the|and|for|with|that|this|from|are|was|were|have|has|is|of|in|to)\b", p, re.I)
+            )
+            if id_hits >= 1 and id_hits >= en_hits:
+                continue
+
+        # Убираем URL, email, DOI
+        cleaned = re.sub(r"https?://\S+|doi:\S+|\S+@\S+", " ", p, flags=re.I)
+
+        for tok in re.findall(r"\b[a-zA-Z]{4,}\b", cleaned):
+            if tok.isupper() or tok[0].isupper():
+                continue
+            low = tok.lower()
+            if low in _ACADEMIC_WHITELIST or low in seen:
+                continue
+            seen.add(low)
+            candidates.append(low)
+
+    misspelled = _SPELL_EN.unknown(candidates)
+    results = []
+    for word in candidates:
+        if word in misspelled:
+            if _is_valid_british_variant(word) or _ID_AFFIX_RE.match(word):
+                continue
+            suggestion = _SPELL_EN.correction(word)
+            if suggestion and suggestion != word:
+                results.append(f"{word} → {suggestion}")
+            else:
+                results.append(word)
+            if len(results) >= limit:
+                break
+    return results
 
 
 def _has_param(fn, name: str) -> bool:
@@ -315,96 +437,6 @@ def _clean_author_line(text: str) -> str:
     s = re.sub(r"\s{2,}", " ", s)
     return s.strip(" ,;") or text.strip()
 
-from spellchecker import SpellChecker
-
-_SPELL_EN = SpellChecker(language="en")
-
-_ACADEMIC_WHITELIST = {
-    "reviewmate", "imrad", "sinta", "ojs", "orcid", "doi", "csl", "docx",
-    "fastapi", "postgresql", "pypdf", "pypdfium", "pytest", "pydantic",
-    "preflight", "metadata", "bilingual", "dataset", "frontend", "backend",
-    "serverless", "vercel", "github", "json", "xml", "api", "rest", "restful",
-    "cors", "spa", "crud", "jwt", "html", "css", "llm", "llms", "nlp",
-    "indonesia", "indonesian", "upi", "bandung", "abstrak", "pendahuluan",
-    "metode", "metodologi", "hasil", "pembahasan", "simpulan", "kesimpulan",
-    "daftar", "pustaka", "saran", "rekomendasi", "kata", "kunci",
-    "capitalisation", "summarizes", "summarise", "analyse", "analysed",
-}
-_ID_STOPWORDS_RE = re.compile(
-    r"\b(yang|dan|untuk|dalam|dengan|tidak|pada|dari|ini|itu|ke|di|"
-    r"adalah|sebagai|sebelum|sampai|harus|banyak|juga|karena|atau|"
-    r"dapat|akan|telah|oleh|bisa|tanpa|secara|lebih|sudah|masih|"
-    r"kami|kita|mereka|namun|tetapi|sering|biasanya|melalui|terhadap|"
-    r"kata|kunci|naskah|penelitian|hasil|metode|jurnal|mitra|bestari|"
-    r"abstrak|pendahuluan|pembahasan|kesimpulan|simpulan|daftar|pustaka)\b",
-    re.I,
-)
-
-
-def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
-    """Deterministic dictionary spellcheck (English), skipping Indonesian blocks and papers."""
-    # Если статья в целом индонезийская — не проверяем её английским словарём
-    full_text = " ".join(paragraphs)
-    total_id_hits = len(_ID_STOPWORDS_RE.findall(full_text))
-    total_en_hits = len(
-        re.findall(r"\b(the|and|for|with|that|this|from|are|was|were|have|has|not|but|can|which|their|our)\b", full_text, re.I)
-    )
-    if total_id_hits > total_en_hits * 1.2:
-        return []
-
-    candidates: list[str] = []
-    seen = set()
-    in_id_abstract = False
-
-    for p in paragraphs:
-        low_p = p.strip().lower()
-
-        # Жёстко пропускаем весь блок ABSTRAK (даже если PDF разбил его на строки)
-        if re.match(r"^abstrak\s*(?:[:\-–—]|$)", low_p):
-            in_id_abstract = True
-            continue
-        if in_id_abstract:
-            if re.match(r"^(abstract|introduction|pendahuluan|1\.\s*introduction)\s*(?:[:\-–—]|$)", low_p):
-                in_id_abstract = False
-            else:
-                continue
-
-        # Пропускаем строку Kata kunci
-        if re.match(r"^kata\s+kunci\s*(?:[:\-–—]|$)", low_p):
-            continue
-
-        # Пропускаем отдельные индонезийские строки/абзацы
-        words_in_p = re.findall(r"\b[a-zA-Z]{2,}\b", p)
-        if words_in_p:
-            id_hits = len(_ID_STOPWORDS_RE.findall(p))
-            en_hits = len(re.findall(r"\b(the|and|for|with|that|this|from|are|was|were|have|has|is|of|in|to)\b", p, re.I))
-            if id_hits >= 1 and id_hits >= en_hits:
-                continue
-
-        # Убираем URL, email, DOI
-        cleaned = re.sub(r"https?://\S+|doi:\S+|\S+@\S+", " ", p, flags=re.I)
-
-        for tok in re.findall(r"\b[a-zA-Z]{4,}\b", cleaned):
-            if tok.isupper() or tok[0].isupper():
-                continue
-            low = tok.lower()
-            if low in _ACADEMIC_WHITELIST or low in seen:
-                continue
-            seen.add(low)
-            candidates.append(low)
-
-    misspelled = _SPELL_EN.unknown(candidates)
-    results = []
-    for word in candidates:
-        if word in misspelled:
-            suggestion = _SPELL_EN.correction(word)
-            if suggestion and suggestion != word:
-                results.append(f"{word} → {suggestion}")
-            else:
-                results.append(word)
-            if len(results) >= limit:
-                break
-    return results
 
 def audit_docx(
     content: bytes,
@@ -1290,7 +1322,7 @@ def audit_docx(
             "category": "metadata",
             "severity": "warning",
             "title": f"Possible spelling errors ({len(spelling_issues)} shown): {', '.join(spelling_issues)}",
-            "detail": "Dictionary-based English spellcheck (proper nouns, acronyms, and Indonesian paragraphs skipped).",
+            "detail": "Dictionary-based English spellcheck (proper nouns, acronyms, UK variants, and Indonesian paragraphs skipped).",
             "suggestion_en": f"Please review possible typos: {', '.join(spelling_issues)}.",
             "suggestion_id": f"Mohon periksa kemungkinan salah ketik: {', '.join(spelling_issues)}.",
         })
