@@ -319,7 +319,6 @@ from spellchecker import SpellChecker
 
 _SPELL_EN = SpellChecker(language="en")
 
-# Свой мини-словарь академических/IT терминов, чтобы не было ложных срабатываний
 _ACADEMIC_WHITELIST = {
     "reviewmate", "imrad", "sinta", "ojs", "orcid", "doi", "csl", "docx",
     "fastapi", "postgresql", "pypdf", "pypdfium", "pytest", "pydantic",
@@ -331,29 +330,61 @@ _ACADEMIC_WHITELIST = {
     "daftar", "pustaka", "saran", "rekomendasi", "kata", "kunci",
     "capitalisation", "summarizes", "summarise", "analyse", "analysed",
 }
+_ID_STOPWORDS_RE = re.compile(
+    r"\b(yang|dan|untuk|dalam|dengan|tidak|pada|dari|ini|itu|ke|di|"
+    r"adalah|sebagai|sebelum|sampai|harus|banyak|juga|karena|atau|"
+    r"dapat|akan|telah|oleh|bisa|tanpa|secara|lebih|sudah|masih|"
+    r"kami|kita|mereka|namun|tetapi|sering|biasanya|melalui|terhadap|"
+    r"kata|kunci|naskah|penelitian|hasil|metode|jurnal|mitra|bestari|"
+    r"abstrak|pendahuluan|pembahasan|kesimpulan|simpulan|daftar|pustaka)\b",
+    re.I,
+)
 
 
 def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
-    """Deterministic dictionary spellcheck (English) with academic/proper-noun filtering."""
-    # Собираем только чисто английские слова в нижнем регистре из середины предложений
+    """Deterministic dictionary spellcheck (English), skipping Indonesian blocks and papers."""
+    # Если статья в целом индонезийская — не проверяем её английским словарём
+    full_text = " ".join(paragraphs)
+    total_id_hits = len(_ID_STOPWORDS_RE.findall(full_text))
+    total_en_hits = len(
+        re.findall(r"\b(the|and|for|with|that|this|from|are|was|were|have|has|not|but|can|which|their|our)\b", full_text, re.I)
+    )
+    if total_id_hits > total_en_hits * 1.2:
+        return []
+
     candidates: list[str] = []
     seen = set()
+    in_id_abstract = False
 
     for p in paragraphs:
-        # Пропускаем явно индонезийские абзацы по частым служебным словам
-        low_p = p.lower()
-        id_hits = sum(
-            1 for w in (" yang ", " dan ", " untuk ", " dalam ", " dengan ", " tidak ", " pada ", " dari ")
-            if w in low_p
-        )
-        if id_hits >= 2:
+        low_p = p.strip().lower()
+
+        # Жёстко пропускаем весь блок ABSTRAK (даже если PDF разбил его на строки)
+        if re.match(r"^abstrak\s*(?:[:\-–—]|$)", low_p):
+            in_id_abstract = True
             continue
+        if in_id_abstract:
+            if re.match(r"^(abstract|introduction|pendahuluan|1\.\s*introduction)\s*(?:[:\-–—]|$)", low_p):
+                in_id_abstract = False
+            else:
+                continue
+
+        # Пропускаем строку Kata kunci
+        if re.match(r"^kata\s+kunci\s*(?:[:\-–—]|$)", low_p):
+            continue
+
+        # Пропускаем отдельные индонезийские строки/абзацы
+        words_in_p = re.findall(r"\b[a-zA-Z]{2,}\b", p)
+        if words_in_p:
+            id_hits = len(_ID_STOPWORDS_RE.findall(p))
+            en_hits = len(re.findall(r"\b(the|and|for|with|that|this|from|are|was|were|have|has|is|of|in|to)\b", p, re.I))
+            if id_hits >= 1 and id_hits >= en_hits:
+                continue
 
         # Убираем URL, email, DOI
         cleaned = re.sub(r"https?://\S+|doi:\S+|\S+@\S+", " ", p, flags=re.I)
 
         for tok in re.findall(r"\b[a-zA-Z]{4,}\b", cleaned):
-            # Пропускаем аббревиатуры (IMRAD, HTTP) и слова с заглавной (имена, названия)
             if tok.isupper() or tok[0].isupper():
                 continue
             low = tok.lower()
@@ -374,7 +405,6 @@ def _check_spelling_en(paragraphs: list[str], limit: int = 10) -> list[str]:
             if len(results) >= limit:
                 break
     return results
-
 
 def audit_docx(
     content: bytes,
