@@ -10,6 +10,18 @@ from spellchecker import SpellChecker
 from app.services.presets import get_preset
 from app.services.citation_checker import check_citations
 from app.services.scope_checker import check_research_gap, check_scope
+from app.services.pdf_fixes import (
+    extract_abstract,
+    has_abstract_section,
+    extract_keywords,
+    extract_main_heading_numbers,
+    is_heading_numbering_sequential,
+    split_reference_entries,
+    is_references_alphabetical,
+    count_dois_in_references,
+    is_title_continuation,
+    is_valid_scientific_token,
+)
 
 INDONESIAN_HEADINGS = {
     "abstract": {"abstrak"},
