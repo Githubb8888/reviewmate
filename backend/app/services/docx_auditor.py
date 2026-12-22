@@ -61,7 +61,8 @@ _TITLE_CONNECTORS = {
 
 _BOILERPLATE_LINE_RE = re.compile(
     r"^(research article|original article|original research|review article|"
-    r"editorial|jurnal\s+upi|indonesian\s+journal|available\s+online|"
+    r"editorial|jurnal\s+upi|indonesian\s+journal|journal\s+of\b|"
+    r"journal\s+homepage|telnect|available\s+online|"
     r"vol\.|volume\s+\d|issn|e-?issn|p-?issn|doi\s*:|https?://|jl$|ijost$)",
     re.I,
 )
@@ -100,7 +101,8 @@ _ACADEMIC_WHITELIST = {
     "micro", "macro", "cyber", "pseudo", "meta",
     "digitalization", "wifi", "moringa", "amotivation", "amotivating",
     "apps", "chatbots", "icall", "pairwork", "posttest", "pretest",
-    "lessonwriter", "lessonplans",
+    "lessonwriter", "lessonplans","downlink", "uplink", "beamforming", "codebook", "precoding",
+"subcarrier", "transceiver", "backhaul", "mmwave", "mimo",
 }
 
 _ID_STOPWORDS_RE = re.compile(

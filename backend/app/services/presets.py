@@ -351,6 +351,7 @@ PRESETS = {
             "fiber optic*",
             "ir communication*",
             "visible light communication*",
+            "summary and conclusion",
             "uv communication*",
             "wave propagation",
             "microwave*",
