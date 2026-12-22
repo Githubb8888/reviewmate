@@ -80,13 +80,15 @@ SOFT_GAP_PATTERNS = [
 ]
 
 OBJECTIVE_PATTERNS = [
-    r"(?:this|the present|the current) (?:study|research|paper|article|work|review|manuscript) "
-    r"(?:aims?|seeks?|intends?|attempts?|purposes?|investigates?|examines?|explores?|analy[sz]es?|proposes?|formulates?|addresses?)",
-    r"the (?:aim|purpose|objective|goal)s? of this",
-    r"\bwe (?:aim|seek|investigate|examine|explore|analy[sz]e|propose) to\b",
-    r"(?:penelitian|studi|artikel|kajian|tulisan|makalah|riset) ini "
+    r"(?:this|the\s+present|the\s+current|our)\s+(?:study|research|paper|article|work|review|manuscript)\s+"
+    r"(?:(?:is|was|are)\s+(?:aimed|intended|designed|conducted)\s+(?:at|to)|"
+    r"aims?|seeks?|intends?|attempts?|purposes?|investigates?|examines?|explores?|analy[sz]es?|proposes?|formulates?|addresses?)",
+    r"(?:the\s+)?(?:aim|purpose|objective|goal)s?\s+of\s+(?:this|the\s+present|the\s+current|our)\s+"
+    r"(?:study|research|paper|article|work|review|manuscript)",
+    r"\bwe\s+(?:aim|seek|investigate|examine|explore|analy[sz]e|propose)\s+to\b",
+    r"(?:penelitian|studi|artikel|kajian|tulisan|makalah|riset)\s+ini\s+"
     r"(?:bertujuan|berupaya|bermaksud|hendak|ingin|menganalisis|mengkaji|meneliti|mengeksplorasi|merumuskan|membahas|menelaah|menguji|mengidentifikasi)",
-    r"tujuan (?:dari )?(?:penelitian|studi|artikel|kajian|tulisan|makalah|riset) ini",
+    r"tujuan\s+(?:dari\s+)?(?:penelitian|studi|artikel|kajian|tulisan|makalah|riset)\s+ini",
 ]
 
 
