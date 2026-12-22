@@ -2,12 +2,17 @@ import re
 import unicodedata
 
 HEADER_FOOTER_RE = re.compile(
-    r"^(?:DOI\s*:|p-\s*ISSN|e-\s*ISSN|\d+\s*\||[A-Z][a-z]+\s+et\s+al\.,|Indonesian\s+Journal\s+of\s+|Copyright\s*©|©\s*\d{4})",
+    r"^(?:DOI\s*:|p-\s*ISSN|e-\s*ISSN|\d+\s*\||[A-Z][a-z]+\s+et\s+al\.,|Indonesian\s+Journal\s+of\s+|Copyright\s*©?\s*\d{4}|©\s*\d{4}|JURNAL\s+UPI|Vol\.\s*\d+|Available\s+online\s+at\s*:|https?://|\d{1,4}$)",
+    re.IGNORECASE,
+)
+
+TITLE_NOISE_RE = re.compile(
+    r"(?:corresponding\s+author|email\s*:|@|https?://|doi\.org|jurnal\s+upi|journal\s+homepage|vol\.\s*\d+|no\.\s*\d+|issn|pp\.\s*\d+|available\s+online|first\s+received|final\s+proof|how\s+to\s+cite|submitted|accepted|published|revised|copyright|©|jl\b|ijost|indonesian\s+journal\s+of)",
     re.IGNORECASE,
 )
 
 TITLE_CONTINUATION_RE = re.compile(
-    r"^(?:for|of|in|on|and|or|to|with|by|from|as|at|the|a|an|into|over|under|between|towards|toward|using|via)\b",
+    r"^(?:for|of|in|on|and|or|to|with|by|from|as|at|the|a|an|into|over|under|between|towards|toward|using|via|implications|an|a)\b",
     re.IGNORECASE,
 )
 
@@ -22,7 +27,7 @@ ABSTRACT_HEADING_RE = re.compile(
 )
 
 AFFIL_KEYWORD_RE = re.compile(
-    r"\b(university|universitas|institute|institut|department|departemen|faculty|fakultas|school|college|company|industries|baghdad|najaf|iraq|indonesia|kazakhstan|bahrain|india)\b",
+    r"\b(university|universitas|institute|institut|department|departemen|faculty|fakultas|school|college|company|industries|study\s+program|baghdad|najaf|iraq|bandung|indonesia|kazakhstan|bahrain|india)\b",
     re.IGNORECASE,
 )
 
@@ -43,7 +48,7 @@ SCIENTIFIC_TERMS = {
     "lignin", "hemicellulose", "lignocellulosic", "polyolefin", "polyolefins",
     "polystyrene", "polypropylene", "polyethylene", "polyethene", "mwp",
     "awb", "abw", "map", "msw", "tsd", "abaqus", "solidworks",
-    "bibliometric", "polylactic",
+    "bibliometric", "polylactic", "amotivation", "icall", "decontextualise",
 }
 
 def collapse_spaced_heading(line: str) -> str:
@@ -67,7 +72,7 @@ def is_title_continuation(line: str, prev_title: str) -> bool:
     s = line.strip()
     if not s or len(s.split()) > 12:
         return False
-    if "@" in s or re.search(r"\d{4}|http|doi|abstract|keyword", s, re.I):
+    if TITLE_NOISE_RE.search(s) or re.search(r"\babstract\b|\bkeyword", s, re.I):
         return False
     if re.search(r"[¹²³⁴⁵⁶⁷⁸⁹\*]", s):
         return False
@@ -87,15 +92,40 @@ def is_affiliation_or_meta_line(line: str) -> bool:
     s = line.strip()
     if not s:
         return True
-    if re.match(r"^(?:[\d'’‘\*†]+\s*)?[A-Z]", s) and AFFIL_KEYWORD_RE.search(s) and len(s.split()) <= 14:
+    if re.match(r"^(?:[\d'’‘\*†]+\s*)?[A-Z]", s) and AFFIL_KEYWORD_RE.search(s) and len(s.split()) <= 16:
         return True
-    if re.match(r"^\*?\s*correspondence\s*:", s, re.I):
+    if re.match(r"^\*?\s*(?:correspondence|corresponding\s+author)\s*:?", s, re.I):
         return True
-    if re.match(r"^(?:article\s+info|article\s+history|submitted|received|revised|accepted|first\s+available|available\s+online|publication\s+date)\b", s, re.I):
+    if re.match(r"^(?:email\s*:|article\s+info|article\s+history|submitted|received|revised|accepted|first\s+available|available\s+online|publication\s+date|how\s+to\s+cite)\b", s, re.I):
         return True
     if "@" in s and len(s.split()) <= 8:
         return True
     return False
+
+def extract_title(text: str) -> str:
+    lines = [collapse_spaced_heading(l) for l in text.splitlines() if l.strip()]
+    start_idx = -1
+    for i, line in enumerate(lines[:35]):
+        s = line.strip()
+        if len(s) < 10 or len(s.split()) < 3:
+            continue
+        if TITLE_NOISE_RE.search(s) or is_affiliation_or_meta_line(s):
+            continue
+        if re.match(r"^(?:abstract|abstrak|introduction|pendahuluan)\b", s, re.I):
+            break
+        if s.startswith("*") or re.fullmatch(r"[A-Z\s]{2,10}", s):
+            continue
+        start_idx = i
+        break
+    if start_idx == -1:
+        return ""
+    title_parts = [lines[start_idx].strip()]
+    for nxt in lines[start_idx + 1:start_idx + 5]:
+        if is_title_continuation(nxt, " ".join(title_parts)):
+            title_parts.append(nxt.strip())
+        else:
+            break
+    return re.sub(r"\s+", " ", " ".join(title_parts)).strip()
 
 def extract_abstract(text: str) -> str:
     cleaned_lines = [collapse_spaced_heading(l) for l in text.splitlines()]
@@ -136,7 +166,7 @@ def has_abstract_section(text: str) -> bool:
 
 def extract_keywords(text: str) -> list[str]:
     m = re.search(
-        r"(?:^|\n)\s*(?:keywords?|kata\s+kunci)\s*[:：\-]?\s*(.+?)(?=\n\s*(?:©|article\s+info|1[\.\)]\s*introduction|introduction|pendahuluan|\Z))",
+        r"(?:^|\n)\s*(?:keywords?|kata\s+kunci)\s*[:：\-]?\s*(.+?)(?=\n\s*(?:©|article\s+info|first\s+received|1[\.\)]\s*introduction|introduction|pendahuluan|\Z))",
         text,
         re.IGNORECASE | re.DOTALL,
     )
@@ -171,22 +201,36 @@ def split_reference_entries(ref_block: str) -> list[str]:
     lines = normalize_pdf_lines(ref_block)
     entries = []
     current = []
-    start_re = re.compile(r"^[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'\- ]{1,35},\s+[A-Z]")
+    start_re = re.compile(
+        r"^[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'\- ]{1,35},\s+[A-Z]\.(?:\s*[A-Z]\.)?.*\(\d{4}[a-z]?\)"
+    )
+    alt_start_re = re.compile(
+        r"^[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'\- ]{1,35},\s+[A-Z]\."
+    )
     for line in lines:
-        if start_re.match(line) and current:
+        if re.match(r"^(?:https?://|doi\.org/|10\.\d{4,9}/|\d{1,4}$)", line, re.I):
+            if current:
+                current.append(line)
+            continue
+        if (start_re.match(line) or (alt_start_re.match(line) and re.search(r"\(\d{4}[a-z]?\)", line))) and current:
+            entries.append(" ".join(current))
+            current = [line]
+        elif alt_start_re.match(line) and current and current[-1].rstrip().endswith((".", "/", ")")):
             entries.append(" ".join(current))
             current = [line]
         else:
             current.append(line)
     if current:
         entries.append(" ".join(current))
-    return entries
+    return [e for e in entries if re.search(r"\(\d{4}[a-z]?\)", e)]
 
 def is_references_alphabetical(entries: list[str], tolerance: int = 2) -> bool:
     keys = []
     for e in entries:
         line = e.strip()
         if not line or HEADER_FOOTER_RE.match(line):
+            continue
+        if not re.search(r"\(\d{4}[a-z]?\)", line):
             continue
         k = normalize_surname(line)
         if len(k) >= 2:

@@ -12,6 +12,7 @@ from app.services.citation_checker import check_citations
 from app.services.scope_checker import check_research_gap, check_scope
 from app.services.pdf_fixes import (
     HEADER_FOOTER_RE,
+    extract_title,
     extract_abstract,
     has_abstract_section,
     extract_keywords,
@@ -120,6 +121,7 @@ _ID_AFFIX_RE = re.compile(
 
 
 def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
+    # Поиск плейсхолдеров, повторов символов и склеенных слов
     suspects = []
     seen = set()
 
@@ -156,6 +158,7 @@ def _find_suspect_tokens(paragraphs: list[str], limit: int = 5) -> list[str]:
 
 
 def _is_valid_british_variant(word: str) -> bool:
+    # Проверка британских написаний (-ise, -yse, -our, -re) по американскому словарю
     variants = []
     if re.search(r"is(e|ed|es|ing|ation|ations)$", word):
         variants.append(re.sub(r"is(e|ed|es|ing|ation|ations)$", r"iz\1", word))
@@ -172,25 +175,12 @@ def _is_valid_british_variant(word: str) -> bool:
     return any(v not in _SPELL_EN.unknown([v]) for v in variants)
 
 
-def _make_snippet(text: str, word: str, radius: int = 24) -> str:
-    m = re.search(rf"\b{re.escape(word)}\b", text, re.I)
-    if not m:
-        return text[:60].strip()
-    start = max(0, m.start() - radius)
-    end = min(len(text), m.end() + radius)
-    snippet = text[start:end].strip()
-    if start > 0:
-        snippet = "…" + snippet
-    if end < len(text):
-        snippet = snippet + "…"
-    return snippet
-
-
 def _check_spelling_en(
     paragraphs: list[str],
     limit: int = 10,
     page_map: list[tuple[int, str]] | None = None,
 ) -> list[str]:
+    # Проверка орфографии английского текста с пропуском индонезийских абзацев, URL и дефисных слов
     full_text = " ".join(paragraphs)
     total_id_hits = len(_ID_STOPWORDS_RE.findall(full_text))
     total_en_hits = len(
@@ -203,7 +193,6 @@ def _check_spelling_en(
     if total_id_hits > total_en_hits * 1.2:
         return []
 
-    word_context: dict[str, str] = {}
     candidates: list[str] = []
     seen = set()
     in_id_abstract = False
@@ -234,6 +223,7 @@ def _check_spelling_en(
 
         cleaned = re.sub(r"https?://\S+|doi:\S+|\S+@\S+", " ", p, flags=re.I)
 
+        # Целиком захватываем дефисные слова (например socio-cultural), чтобы не резать их
         for tok in re.findall(r"\b[a-zA-Z]+(?:-[a-zA-Z]+)*\b", cleaned):
             if "-" in tok or len(tok) < 4:
                 continue
@@ -246,7 +236,6 @@ def _check_spelling_en(
                 continue
             seen.add(low)
             candidates.append(low)
-            word_context[low] = p
 
     misspelled = _SPELL_EN.unknown(candidates)
     results = []
@@ -263,10 +252,12 @@ def _check_spelling_en(
                     if word_re.search(txt):
                         page_num = pg
                         break
+            # Короткий формат без длинных сниппетов
             results.append(f"{label} (p. {page_num})" if page_num is not None else label)
             if len(results) >= limit:
                 break
     return results
+
 
 def _has_param(fn, name: str) -> bool:
     try:
@@ -378,6 +369,7 @@ def _extract_caption_numbers(paragraphs: list[str], kind: str) -> list[int]:
 
 
 def _extract_document_data(file_bytes: bytes, filename: str) -> dict:
+    # Извлечение текста и геометрии страницы для PDF (pypdf + fallback на pypdfium2) и DOCX
     is_pdf = filename.lower().endswith(".pdf")
 
     if is_pdf:
@@ -509,11 +501,13 @@ def audit_docx(
             "suggestion_id": "",
         })
 
+    # Пропускаем шапку журнала (JURNAL UPI, Vol., ISSN и т.д.)
     skipped = 0
     while skipped < 8 and len(paragraphs) > 1 and _BOILERPLATE_LINE_RE.match(paragraphs[0].strip()):
         paragraphs.pop(0)
         skipped += 1
 
+    # Склеиваем многострочный заголовок в PDF
     title_glues = 0
     while (
         is_pdf
@@ -545,8 +539,13 @@ def audit_docx(
         paragraphs[0:2] = [f"{paragraphs[0]} {paragraphs[1]}"]
         title_glues += 1
 
-    title = paragraphs[0] if paragraphs else filename
+    # Для PDF сначала используем extract_title, чтобы отсечь * Corresponding Author и Email:
+    if is_pdf:
+        title = extract_title("\n".join(paragraphs[:40])) or (paragraphs[0] if paragraphs else filename)
+    else:
+        title = paragraphs[0] if paragraphs else filename
 
+    # Склеиваем многострочный список авторов
     byline_glues = 0
     while (
         byline_glues < 5
@@ -565,6 +564,7 @@ def audit_docx(
 
     header_block = "\n".join(paragraphs[:14 if is_pdf else 10])
 
+    # Проверка длины и регистра заголовка
     title_words = title.split()
     max_title_words = preset.get("title_max_words", 20)
     require_all_caps = preset.get("title_require_all_caps", False)
@@ -613,6 +613,7 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
+    # Проверка авторов и отсутствия академических степеней
     author_line = _clean_author_line(paragraphs[1]) if len(paragraphs) > 1 else "Unknown Author"
     author_candidate_lines = [
         line for line in paragraphs[1 : min(len(paragraphs), 7)]
@@ -644,6 +645,7 @@ def audit_docx(
             "suggestion_id": "",
         })
 
+    # Проверка аффилиации, email и ORCID
     author_email = _extract_email(header_block)
     has_affiliation = bool(
         re.search(
@@ -707,6 +709,7 @@ def audit_docx(
                 "suggestion_id": "Catatan: Pastikan metadata identitas pada properti file dibersihkan untuk proses double-blind review.",
             })
 
+    # Извлечение аннотации и ключевых слов
     abstract_lines = []
     keywords_line = ""
     abs_started = False
@@ -828,6 +831,7 @@ def audit_docx(
             "suggestion_id": "",
         })
 
+    # Проверка структурированного абстракта (если включено в пресете)
     if preset.get("check_structured_abstract") and abs_words > 0:
         english = ""
         start = next(
@@ -875,6 +879,7 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
+    # Проверка обязательных деклараций (Ethics, Funding и т.д.)
     if preset.get("check_declarations"):
         full_doc_low = full_joined.lower()
         decl_checks = {
@@ -905,6 +910,7 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
+    # Проверка структуры IMRAD
     missing_sections = []
     verified_sections = []
     section_positions = {}
@@ -973,6 +979,7 @@ def audit_docx(
             "suggestion_id": "Mohon terjemahkan naskah beserta judul bagiannya ke dalam bahasa Inggris untuk jurnal ini.",
         })
 
+    # Проверка пропорций разделов
     if preset.get("check_section_weights") and all(
         k in section_positions for k in ("introduction", "method", "results", "conclusion", "references")
     ):
@@ -1017,6 +1024,7 @@ def audit_docx(
                         "suggestion_id": "",
                     })
 
+    # Проверка сквозной нумерации разделов
     top_nums = extract_main_heading_numbers("\n".join(paragraphs[:ref_start_idx]))
     if not top_nums:
         for p in paragraphs[:ref_start_idx]:
@@ -1047,6 +1055,7 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
+    # Проверка стилей шаблона, таблиц, рисунков и геометрии страницы
     if not is_pdf and preset.get("check_template_styles"):
         used_styles = {p.style.name for p in doc.paragraphs if p.style and p.text.strip()}
         req_styles = preset.get("required_styles", [])
@@ -1293,6 +1302,7 @@ def audit_docx(
                 "suggestion_id": "",
             })
 
+    # Проверка research gap и соответствия тематике журнала
     gap_kwargs = {}
     if _has_param(check_research_gap, "abstract_text"):
         gap_kwargs["abstract_text"] = abstract_text
@@ -1305,10 +1315,12 @@ def audit_docx(
     else:
         issues.extend(check_scope(paragraphs, preset))
 
+    # Проверка цитирований и списка литературы
     body_part = paragraphs[:ref_start_idx]
     ref_part = paragraphs[ref_start_idx:] if ref_start_idx < len(paragraphs) else []
 
     if is_pdf and ref_part:
+        # Убираем колонтитулы и номера страниц перед склейкой ссылок
         ref_part = [
             ln.strip()
             for ln in ref_part
@@ -1335,6 +1347,7 @@ def audit_docx(
     citation_issues = check_citations(body_part, ref_part, preset)
     issues.extend(citation_issues)
 
+    # Гигиена текста и консультативный спеллчекер
     suspect_tokens = _find_suspect_tokens(paragraphs[:ref_start_idx])
     if suspect_tokens:
         issues.append({
@@ -1363,6 +1376,7 @@ def audit_docx(
             "suggestion_id": f"Mohon periksa kemungkinan salah ketik: {', '.join(spelling_issues)}.",
         })
 
+    # Подсчёт итоговых баллов по категориям и предварительного решения
     core_categories = ["metadata", "structure", "layout", "citations", "research_gap"]
     present = {i["category"] for i in issues}
     categories = core_categories + (["scope"] if "scope" in present else [])
